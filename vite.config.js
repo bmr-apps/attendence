@@ -1,6 +1,4 @@
 import { defineConfig, loadEnv } from 'vite';
-import { copyFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 
 // 이 앱 주소: https://apps.bmrschool.net/attendence/  (GitHub Pages)
 const BASE = '/attendence/';
@@ -15,8 +13,8 @@ const csp = (CSP) => ({
   name: 'csp-meta', apply: 'build',
   transformIndexHtml: (html) => html.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="${CSP}">\n<meta name="referrer" content="strict-origin-when-cross-origin">`),
 });
-// 한 페이지 앱(SPA): 없는 경로로 들어오면 GitHub Pages 가 404.html 을 주므로 index.html 을 복사해 둔다
-const spa404 = () => ({ name: 'spa-404', apply: 'build', closeBundle() { copyFileSync(resolve('dist/index.html'), resolve('dist/404.html')); } });
+// 한 페이지 앱(SPA): 없는 경로로 들어오면 GitHub Pages 가 404.html 을 준다.
+// index.html → 404.html 복사는 빌드가 끝난 뒤 scripts/spa-404.mjs 가 한다 (npm run build).
 
 export default defineConfig(({ mode, command }) => {
   const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env };
@@ -24,7 +22,7 @@ export default defineConfig(({ mode, command }) => {
   if (command === 'build' && !/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(SB)) throw new Error('VITE_SUPABASE_URL 형식이 다릅니다');
   return {
     base: BASE,
-    plugins: [csp(cspFor(SB)), spa404()],
+    plugins: [csp(cspFor(SB))],
     build: { target: 'es2022', sourcemap: false },
     server: { port: 5173 }, preview: { port: 4173 },
   };

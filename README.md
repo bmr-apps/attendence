@@ -1,11 +1,28 @@
-# 별무리 출석 관리 · 개발 안내
+# 별무리 출석 관리 (BMR ATTENDENCE)
 
-BMR APPS 에서 준비해 드린 **빈 개발 환경**입니다. 화면, 데이터 구조, 로그인 규칙은 모두 개발자가 직접 정해서 만드시면 됩니다.
-지금 앱 주소에는 **'준비 중인 페이지입니다'** 라는 간단한 안내만 보입니다. `index.html` 을 내 앱 화면으로 바꿔 올리면 바로 바뀝니다.
-파비콘은 허브 카드 꾸미기에서 정한 아이콘이 자동으로 쓰입니다. 직접 바꾸고 싶으면 `index.html` 의 `link rel="icon"` 태그를 바꾸면 됩니다.
+별무리학교 교사를 위한 **출석 관리 앱**입니다. 반·명단을 관리하고, 브라우저 안에서 도는 얼굴 인식으로 자동 출석을 찍고, 출석부와 CSV 를 내려받습니다.
 
+- **얼굴 인식 출석** — `@vladmandic/face-api`(npm 번들, 외부 CDN 없음)를 브라우저에서 돌립니다. 모델 가중치는 `public/models/` 에 있고 `/attendence/models/` 에서 읽습니다. 카메라 영상은 기기 밖으로 나가지 않으며, 서버에는 **숫자 128개 특징 벡터만** 저장합니다(사진 저장 없음, 여러 각도 등록 지원).
+- **명단 관리** — 반 생성, 학생 개별 추가, 엑셀·텍스트 일괄 붙여넣기, 명단 CSV.
+- **출석 체크** — 실시간 얼굴 인식과 이름/초성 검색 + 원터치 상태 변경(출석·지각·결석·조퇴·공결)을 한 화면에.
+- **출석부** — 기간·반별 학생 요약, 날짜별 명단, 출석률, CSV(엑셀에서 바로 열림).
+- **접근 제어** — `attendence.teachers`(교사 명부)에 있는 계정만 조회·기록할 수 있습니다(RLS). 교사 권한은 첫 교사가 등록한 뒤 기존 교사가 승인합니다.
+
+> 파비콘은 허브 카드 꾸미기에서 정한 아이콘이 자동으로 쓰입니다.
 > 개발 정보(접속 정보·이름·예제 코드)는 이 README 와 **BMR APPS 허브 → 대시보드 → 내 서비스 → 개발 정보**(담당자·관리자만 보임)에서 볼 수 있습니다.
 > 처음이라면 [시작 가이드](https://apps.bmrschool.net/guide)부터 읽어 보세요.
+
+## 데이터 구조 (supabase/migrations)
+
+| 표 | 내용 |
+|---|---|
+| `attendence.classes` | 반/그룹 (id, name, description, created_by, created_at) |
+| `attendence.students` | 학생 (id, class_id, student_no, name, face_descriptor jsonb, memo, created_at) |
+| `attendence.attendance_records` | 출석 (class_id, student_id, attend_date, status, method, confidence, checked_at, note, unique(student_id, attend_date)) |
+| `attendence.teachers` | 교사 명부 (user_id, email, name, role) — 모든 정책의 기준 |
+| `attendence.teacher_requests` | 교사 권한 요청 (기존 교사가 승인) |
+
+`face_descriptor` 는 `{"v":1,"vectors":[[…128…], …]}` 모양입니다(각도별 특징 벡터). 정책은 `bmr.uid()` 와 `attendence.is_teacher()` 를 씁니다.
 
 ## 한눈에 보기
 
@@ -34,7 +51,7 @@ npm run dev                    # http://localhost:5173/attendence/
 
 - `main` 브랜치에 올리면(push) GitHub Actions 가 빌드해서 **https://apps.bmrschool.net/attendence/** 에 자동으로 배포합니다 (1~2분).
 - Vite 프로젝트라 React, Vue, Svelte 등 원하는 도구를 더해도 됩니다. `vite.config.js` 의 `base: '/attendence/'` 는 그대로 두세요.
-- 지금 들어 있는 것은 준비 중 안내 페이지(`index.html`, `src/main.js`, `src/style.css`)와 연결 도우미 `src/supabase.js`, `src/app-info.js` 뿐입니다. 마음대로 지우고 바꾸셔도 됩니다.
+- 화면 코드는 `src/` 아래에 있습니다: `main.js`(화면 흐름·로그인), `views/`(출석 체크·명단·출석부·설정), `face.js`(얼굴 인식), `db.js`(데이터), `style.css`(BMR APPS 네오브루탈리즘).
 
 ## 2. 데이터베이스 접속
 
@@ -433,9 +450,12 @@ push 할 때마다 GitHub Actions 의 **'공용 주소 점검'** (`.github/workf
 ## 폴더
 
 ```
-index.html                  ← 지금은 '준비 중' 안내 페이지. 내 앱 화면으로 바꾸세요
+index.html                  ← 앱 첫 화면(로그인/안내) + 앱 틀
 src/supabase.js             ← Supabase 연결 (스키마 attendence)
-src/main.js, src/style.css  ← 준비 중 페이지용 (지워도 됨)
+src/main.js, src/style.css  ← 화면 흐름·디자인
+src/face.js                 ← 얼굴 인식(모델 로드·특징 추출·매칭)
+src/views/                  ← 출석 체크 · 명단 관리 · 출석부 · 설정
+public/models/              ← 얼굴 모델 가중치(tiny detector·landmark·recognition)
 src/app-info.js             ← 허브에 적힌 앱 이름·설명 읽기
 src/auth.js                 ← 로그인 도우미 (구글 로그인·로그아웃·지금 사용자)
 src/store.js                ← 브라우저 저장소 도우미 (이름 앞에 'attendence:' 자동)

@@ -1,7 +1,206 @@
-// 준비 중 안내 페이지용. 앱을 만들 때는 이 파일을 내 앱 코드로 바꾸세요.
+// 별무리 출석 관리 — 화면 흐름(로그인 → 교사 확인 → 화면 4개)
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 import './style.css';
 import { applyAppInfo } from './app-info.js';
+import { supabase } from './supabase.js';
+import { loginWithGoogle, logout, onUserChange } from './auth.js';
+import { db } from './db.js';
+import { state, refreshClasses, restoreClass } from './state.js';
+import { h, $, errText, toast } from './util.js';
 
-// 허브(BMR APPS)에서 고친 앱 이름·설명을 바로 보여 줌 (실패하면 처음 이름 그대로)
-applyAppInfo(' · 준비 중 · BMR APPS');
+const VIEWS = {
+  check: () => import('./views/check.js'),
+  students: () => import('./views/students.js'),
+  report: () => import('./views/report.js'),
+  settings: () => import('./views/settings.js'),
+};
+const TITLES = { check: '출석 체크', students: '명단 관리', report: '출석부', settings: '설정' };
+let routeSeq = 0;
+
+const bootEl = $('#boot');
+const gateEl = $('#gate');
+const appEl = $('#app');
+const viewEl = $('#view');
+
+function show(el, on = true) { el.hidden = !on; }
+function hideBoot() { bootEl?.remove(); }
+
+// ---------------- 로그인 화면 ----------------
+$('#btn-google').addEventListener('click', async () => {
+  const { error } = await loginWithGoogle();
+  if (error) toast(errText(error), 'err');
+});
+
+function renderAccessCard() {
+  const card = $('#access-card');
+  const name = state.user?.user_metadata?.full_name || state.user?.user_metadata?.name || '';
+  card.replaceChildren(
+    h('span', { class: 'card-tab', text: '교사 확인' }),
+    h('h2', { text: '아직 교사 명부에 없습니다' }),
+    h('p', { class: 'muted', style: null, text: `${state.user?.email || ''} 계정으로 로그인했습니다. 명단과 출석부는 교사만 볼 수 있습니다.` }),
+    h('div', { class: 'field' },
+      h('label', { for: 'req-name', text: '이름' }),
+      h('input', { class: 'input', id: 'req-name', value: name, placeholder: '예: 조은길' })),
+    h('div', { class: 'row-inline' },
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: () => startAsStaff() }, '교사로 시작하기'),
+      h('button', { class: 'btn', type: 'button', onclick: () => requestAccess() }, '승인 요청 보내기')),
+    h('p', { class: 'tiny muted', text: '앱을 처음 여는 교사는 [교사로 시작하기]로 바로 등록됩니다. 그 뒤로는 기존 교사가 승인해야 들어올 수 있습니다.' }),
+    h('div', { class: 'row-inline' },
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => signOut() }, '다른 계정으로 로그인')),
+  );
+  show(card, true);
+  show($('#login-card'), false);
+}
+
+async function startAsStaff() {
+  const el = $('#req-name');
+  const name = el?.value.trim() || '';
+  try {
+    await db.registerSelf({ email: state.user.email, name: name || null });
+    toast('교사로 등록되었습니다.', 'ok');
+    await route(state.user);
+  } catch (e) {
+    toast('바로 등록할 수 없습니다. [승인 요청 보내기]를 눌러 주세요.', 'warn');
+    console.warn(e);
+  }
+}
+
+async function requestAccess() {
+  const name = $('#req-name')?.value.trim() || '';
+  try {
+    await db.requestAccess({ email: state.user.email, name: name || null });
+    toast('승인 요청을 보냈습니다. 교사가 승인하면 들어올 수 있습니다.', 'ok');
+    renderPending();
+  } catch (e) {
+    toast(errText(e), 'err');
+  }
+}
+
+async function renderPending() {
+  const card = $('#access-card');
+  card.replaceChildren(
+    h('span', { class: 'card-tab', text: '승인 대기' }),
+    h('h2', { text: '교사 승인을 기다리는 중입니다' }),
+    h('p', { class: 'muted', text: '기존 교사가 설정 → 교사 명부에서 승인하면 명단과 출석부를 쓸 수 있습니다. 승인 뒤 새로고침해 주세요.' }),
+    h('div', { class: 'row-inline' },
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => route(state.user) }, '다시 확인'),
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => signOut() }, '로그아웃')),
+  );
+  show(card, true);
+  show($('#login-card'), false);
+}
+
+async function signOut() {
+  await logout();
+}
+
+function showGate() {
+  show(gateEl, true);
+  show(appEl, false);
+  show($('#login-card'), true);
+  show($('#access-card'), false);
+}
+
+// ---------------- 앱 ----------------
+$('#btn-logout').addEventListener('click', async () => {
+  await logout();
+});
+
+for (const tab of document.querySelectorAll('#tabs .tab')) {
+  tab.addEventListener('click', () => {
+    location.hash = `#${tab.dataset.view}`;
+  });
+}
+
+window.addEventListener('hashchange', () => {
+  if (!state.teacher) return;
+  const next = location.hash.replace('#', '');
+  if (VIEWS[next]) renderView(next);
+});
+
+function setActiveTab(view) {
+  for (const tab of document.querySelectorAll('#tabs .tab')) {
+    const on = tab.dataset.view === view;
+    tab.classList.toggle('on', on);
+    tab.setAttribute('aria-current', on ? 'page' : 'false');
+  }
+}
+
+let mount = null;
+let mountSeq = 0;
+
+async function renderView(view) {
+  state.view = view;
+  setActiveTab(view);
+  const seq = ++mountSeq;
+  const root = viewEl;
+  if (mount?.destroy) {
+    try { mount.destroy(); } catch { /* 화면 정리 실패는 무시 */ }
+  }
+  mount = null;
+  root.replaceChildren(h('div', { class: 'boot-card', style: null }, h('span', { class: 'spinner' }), h('p', { text: '불러오는 중…' })));
+  try {
+    const mod = await VIEWS[view]();
+    if (seq !== mountSeq) return;
+    root.replaceChildren();
+    mount = await mod.mount(root);
+    document.title = `${TITLES[view]} · 별무리 출석`;
+  } catch (e) {
+    console.error(e);
+    root.replaceChildren(h('div', { class: 'empty', text: errText(e) }));
+  }
+}
+
+async function route(user) {
+  const seq = ++routeSeq;
+  state.user = user || null;
+  if (!user) {
+    state.teacher = null;
+    showGate();
+    return;
+  }
+  let teacher = null;
+  try {
+    teacher = await db.teacherRow(user.id);
+  } catch (e) {
+    console.warn('교사 확인 실패', e);
+  }
+  if (seq !== routeSeq) return;
+  state.teacher = teacher;
+  if (!teacher) {
+    show(gateEl, true);
+    show(appEl, false);
+    const { data } = await supabase.from('teacher_requests').select('user_id').eq('user_id', user.id).limit(1);
+    if (seq !== routeSeq) return;
+    if (data?.length) renderPending();
+    else renderAccessCard();
+    return;
+  }
+
+  show(gateEl, false);
+  show(appEl, true);
+  $('#who-name').textContent = `${teacher.name || user.email}${teacher.role === 'admin' ? ' · 관리자' : ''}`;
+  restoreClass();
+  try {
+    await refreshClasses();
+  } catch (e) {
+    toast(errText(e), 'err');
+  }
+  if (seq !== routeSeq) return;
+  const wanted = location.hash.replace('#', '');
+  await renderView(VIEWS[wanted] ? wanted : 'check');
+}
+
+async function start() {
+  applyAppInfo(' · BMR APPS');
+  onUserChange((user) => { route(user); });
+  // 세션이 아주 없을 때도 화면이 멈추지 않게
+  const { data } = await supabase.auth.getSession();
+  if (!data?.session) {
+    hideBoot();
+    showGate();
+  }
+  setTimeout(hideBoot, 4000);
+}
+
+start();

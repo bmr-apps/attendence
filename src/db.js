@@ -1,0 +1,99 @@
+// 데이터 접근 — attendence 스키마 (src/supabase.js 의 db.schema 설정)
+import { supabase } from './supabase.js';
+
+const unwrap = ({ data, error }) => {
+  if (error) throw new Error(error.message || String(error));
+  return data;
+};
+
+export const db = {
+  // ---------------- 교사 명부 ----------------
+  async teacherRow(userId) {
+    const rows = unwrap(await supabase.from('teachers').select('user_id, email, name, role').eq('user_id', userId).limit(1));
+    return rows?.[0] ?? null;
+  },
+  async registerSelf({ email, name }) {
+    // BMR APPS 승인 직원이면 본인 계정을 첫 교사로 등록할 수 있다 (RLS 가 확인)
+    return unwrap(await supabase.from('teachers').insert({ user_id: (await supabase.auth.getUser()).data.user.id, email, name }).select().single());
+  },
+  async teachers() {
+    return unwrap(await supabase.from('teachers').select('user_id, email, name, role, created_at').order('created_at'));
+  },
+  async removeTeacher(userId) {
+    unwrap(await supabase.from('teachers').delete().eq('user_id', userId));
+  },
+  async requests() {
+    return unwrap(await supabase.from('teacher_requests').select('user_id, email, name, note, created_at').order('created_at'));
+  },
+  async requestAccess({ email, name }) {
+    const { data: { user } } = await supabase.auth.getUser();
+    unwrap(await supabase.from('teacher_requests').upsert({ user_id: user.id, email, name }, { onConflict: 'user_id' }));
+  },
+  async approveRequest(row) {
+    const { data: { user } } = await supabase.auth.getUser();
+    unwrap(await supabase.from('teachers').insert({ user_id: row.user_id, email: row.email, name: row.name }));
+    unwrap(await supabase.from('teacher_requests').delete().eq('user_id', row.user_id));
+    return user.id;
+  },
+  async rejectRequest(userId) {
+    unwrap(await supabase.from('teacher_requests').delete().eq('user_id', userId));
+  },
+
+  // ---------------- 반 ----------------
+  async classes() {
+    return unwrap(await supabase.from('classes').select('id, name, description, created_at').order('created_at'));
+  },
+  async createClass({ name, description }) {
+    return unwrap(await supabase.from('classes').insert({ name, description: description || null }).select().single());
+  },
+  async updateClass(id, patch) {
+    return unwrap(await supabase.from('classes').update(patch).eq('id', id).select().single());
+  },
+  async deleteClass(id) {
+    unwrap(await supabase.from('classes').delete().eq('id', id));
+  },
+
+  // ---------------- 학생 ----------------
+  async students(classId = null) {
+    let q = supabase.from('students').select('id, class_id, student_no, name, face_descriptor, memo, created_at');
+    if (classId !== null && classId !== undefined) q = q.eq('class_id', classId);
+    return unwrap(await q.order('student_no', { nullsFirst: false }).order('id'));
+  },
+  async addStudent({ classId, studentNo, name, memo }) {
+    return unwrap(await supabase.from('students')
+      .insert({ class_id: classId, student_no: studentNo || null, name, memo: memo || null })
+      .select().single());
+  },
+  async addStudents(rows) {
+    return unwrap(await supabase.from('students').insert(rows).select());
+  },
+  async updateStudent(id, patch) {
+    return unwrap(await supabase.from('students').update(patch).eq('id', id).select().single());
+  },
+  async deleteStudent(id) {
+    unwrap(await supabase.from('students').delete().eq('id', id));
+  },
+  async setFace(id, descriptor) {
+    return unwrap(await supabase.from('students').update({ face_descriptor: descriptor }).eq('id', id).select().single());
+  },
+
+  // ---------------- 출석 기록 ----------------
+  /** from~to (포함) 기록 */
+  async records({ from, to, classId = null }) {
+    let q = supabase.from('attendance_records')
+      .select('id, class_id, student_id, attend_date, status, method, confidence, checked_at, note')
+      .gte('attend_date', from).lte('attend_date', to);
+    if (classId !== null && classId !== undefined) q = q.eq('class_id', classId);
+    return unwrap(await q.order('attend_date'));
+  },
+  /** 같은 학생·같은 날 기록을 만들거나 바꾼다 */
+  async mark({ classId, studentId, date, status, method = 'manual', confidence = null, note = null }) {
+    return unwrap(await supabase.from('attendance_records').upsert({
+      class_id: classId, student_id: studentId, attend_date: date, status,
+      method, confidence, checked_at: new Date().toISOString(), note,
+    }, { onConflict: 'student_id,attend_date' }).select().single());
+  },
+  async unmark(studentId, date) {
+    unwrap(await supabase.from('attendance_records').delete().eq('student_id', studentId).eq('attend_date', date));
+  },
+};
