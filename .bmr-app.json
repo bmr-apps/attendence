@@ -1,0 +1,12 @@
+{
+  "slug": "attendence",
+  "name": "별무리 출석 관리",
+  "schema": "attendence",
+  "db_role": "attendence_dev",
+  "bucket": "attendence",
+  "function": "attendence-fn",
+  "secret_prefix": "ATTENDENCE_",
+  "supabase_ref": "psupfmarnyxontorftio",
+  "url": "https://apps.bmrschool.net/attendence/",
+  "template": "bmr-app-templates v2"
+}
