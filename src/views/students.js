@@ -8,19 +8,26 @@ import { detectOne, frameCanvas, imageFromFile, startCamera, stopCamera, vectors
 export async function mount(root) {
   let students = [];
   let counts = new Map();
+  // 지금 화면의 '학생 추가' 입력칸들 (renderRight 가 다시 그릴 때마다 바뀐다)
+  let addForm = null;
+  let adding = false;
 
   await refreshClasses();
-  if (!state.classes.length) {
-    // 첫 반을 바로 만들 화면
-  }
 
   const classList = h('div', { class: 'class-list' });
   const newName = h('input', { class: 'input', placeholder: '예: 10학년 A반', maxlength: '60' });
   const newDesc = h('input', { class: 'input', placeholder: '설명 (선택)' });
-  const bodyArea = h('div', { class: 'panel-body' });
+  const classCountEl = h('span', { class: 'tiny muted', text: `${state.classes.length}개` });
+
+  // Enter 로도 반을 만들 수 있게 (한글 조합 중 Enter 는 글자 확정이므로 건너뛴다)
+  for (const el of [newName, newDesc]) {
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); createClass(); }
+    });
+  }
 
   const leftPanel = h('section', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('h2', { text: '반 / 그룹' }), h('span', { class: 'tiny muted', text: `${state.classes.length}개` })),
+    h('div', { class: 'panel-head' }, h('h2', { text: '반 / 그룹' }), classCountEl),
     h('div', { class: 'panel-body' },
       classList,
       h('div', { class: 'field' }, h('label', { text: '새 반 이름' }), newName),
@@ -38,6 +45,7 @@ export async function mount(root) {
 
   // ---------------- 반 ----------------
   function renderClasses() {
+    classCountEl.textContent = `${state.classes.length}개`;
     classList.replaceChildren(...(state.classes.length ? state.classes.map((c) => {
       const n = counts.get(c.id) ?? '';
       return h('button', {
@@ -103,7 +111,15 @@ export async function mount(root) {
     const noInput = h('input', { class: 'input in-no', placeholder: '번호', inputmode: 'numeric' });
     const nameInput = h('input', { class: 'input in-name', placeholder: '이름' });
     const memoInput = h('input', { class: 'input in-memo', placeholder: '메모 (선택)' });
-    const addBtn = h('button', { class: 'btn btn-primary', type: 'button', onclick: addStudent }, '학생 추가');
+    addForm = { no: noInput, name: nameInput, memo: memoInput };
+    // 함수 안에서 만든 입력칸은 함수 밖(addStudent)에서 보이지 않으므로, 누를 때 넘겨 준다
+    const submit = () => addStudent(noInput, nameInput, memoInput);
+    for (const input of [noInput, nameInput, memoInput]) {
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); }
+      });
+    }
+    const addBtn = h('button', { class: 'btn btn-primary', type: 'button', onclick: submit }, '학생 추가');
     const form = h('div', { class: 'add-form' },
       h('div', { class: 'field' }, h('label', { text: '번호' }), noInput),
       h('div', { class: 'field' }, h('label', { text: '이름' }), nameInput),
@@ -152,21 +168,24 @@ export async function mount(root) {
         h('tbody', {}, rows)));
   }
 
-  async function addStudent() {
+  async function addStudent(noEl = addForm?.no, nameEl = addForm?.name, memoEl = addForm?.memo) {
     const cls = currentClass();
-    if (!cls) return;
-    const name = nameInput.value.trim();
-    if (!name) { toast('이름을 적어 주세요.', 'warn'); nameInput.focus(); return; }
+    if (!cls) { toast('왼쪽에서 반을 먼저 골라 주세요.', 'warn'); return; }
+    if (!nameEl || adding) return;
+    const name = nameEl.value.trim();
+    if (!name) { toast('이름을 적어 주세요.', 'warn'); nameEl.focus(); return; }
+    adding = true;
     try {
-      await db.addStudent({ classId: cls.id, studentNo: noInput.value.trim(), name, memo: memoInput.value.trim() });
-      noInput.value = ''; nameInput.value = ''; memoInput.value = '';
+      await db.addStudent({ classId: cls.id, studentNo: noEl?.value.trim() || '', name, memo: memoEl?.value.trim() || '' });
       await loadCounts();
       renderClasses();
       await renderRight();
       toast(`${name} 을(를) 추가했습니다.`, 'ok');
-      rightPanel.querySelector('.add-form .in-name')?.focus();
+      addForm?.name?.focus();
     } catch (e) {
       toast(errText(e), 'err');
+    } finally {
+      adding = false;
     }
   }
 
