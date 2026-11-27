@@ -24,6 +24,8 @@ export function ensureModels(onProgress = () => {}) {
     if (!fa?.nets) throw new Error('얼굴 인식 라이브러리를 불러오지 못했습니다.');
 
     onProgress('연산 장치 준비 중…');
+    // WASM 백엔드는 파일을 함께 배포하지 않으므로 등록을 빼 둔다(쓸데없는 404 방지). webgl → cpu 순서로 쓴다.
+    try { fa.tf.removeBackend('wasm'); } catch { /* 등록돼 있지 않으면 무시 */ }
     try {
       await fa.tf.setBackend('webgl');
       await fa.tf.ready();
