@@ -497,6 +497,18 @@ export async function mount(root) {
 
     state.classes = Array.isArray(state.ctx.classes) ? state.ctx.classes : [];
     state.classId = state.classes[0]?.id ?? null;
+
+    // 아직 허용 장소가 없으면 아무도 출석할 수 없다 → 학생에게 이유를 먼저 알려 준다
+    if (!Array.isArray(state.ctx.locations) || !state.ctx.locations.length) {
+      locBox.replaceChildren();
+      modeBox.replaceChildren();
+      panelBox.replaceChildren(h('section', { class: 'self-card' },
+        h('div', { class: 'empty' },
+          h('p', { text: '선생님이 아직 출석 위치를 등록하지 않았습니다.' }),
+          h('p', { class: 'tiny muted', text: '출석 위치가 등록되면 같은 링크에서 바로 출석할 수 있습니다. 선생님께 알려 주세요.' }))));
+      return;
+    }
+
     const face = state.ctx.allow_link_face !== false;
     const google = state.ctx.allow_google_gps !== false;
     if (!face && google) state.mode = GOOGLE;
