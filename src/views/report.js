@@ -2,6 +2,8 @@
 import { db } from '../db.js';
 import { state, currentClass, refreshClasses, rememberClass } from '../state.js';
 import { h, isoDate, monthStart, parseISO, longDate, shortDate, STATUSES, STATUS_KEY, STATUS_SHORT, toast, errText, downloadCSV, matchesName } from '../util.js';
+import { openPhotoModal } from '../photo.js';
+import { openModal } from '../modal.js';
 
 export async function mount(root) {
   await refreshClasses();
@@ -12,6 +14,7 @@ export async function mount(root) {
   let query = '';
   let students = [];
   let records = [];
+  let photoMap = new Map();   // record id → 사진 data URL
 
   const classSelect = h('select', {
     class: 'select', 'aria-label': '반 선택',
@@ -88,7 +91,56 @@ export async function mount(root) {
       students = []; records = [];
       toast(errText(e), 'err');
     }
+    await loadPhotos();
     render();
+  }
+
+  /** 사진은 본문이 커서 목록 조회에 넣지 않고, 있는 기록만 따로 모아 온다 */
+  async function loadPhotos() {
+    const ids = records.filter((r) => r.has_photo && !photoMap.has(r.id)).map((r) => r.id);
+    if (!ids.length) return;
+    try {
+      const map = await db.photosFor(ids);
+      for (const [id, data] of map) photoMap.set(id, data);
+    } catch { /* 사진 없이도 통계는 보여 준다 */ }
+  }
+
+  function photoOf(rec) {
+    return rec?.has_photo ? photoMap.get(rec.id) || null : null;
+  }
+
+  function openPhoto(rec, student) {
+    const photo = photoOf(rec);
+    if (!photo) { toast('사진을 아직 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.', 'warn'); return; }
+    openPhotoModal({
+      photo, name: student?.name || '', status: rec.status, date: rec.attend_date,
+      checkedAt: rec.checked_at, method: rec.method, confidence: rec.confidence,
+    });
+  }
+
+  /** 목록에 붙는 작은 사진 버튼 */
+  function photoThumb(rec, student, cls = '') {
+    if (!rec?.has_photo) return null;
+    const photo = photoOf(rec);
+    return h('button', {
+      class: `rec-thumb${photo ? '' : ' pending'}${cls ? ` ${cls}` : ''}`, type: 'button',
+      title: `${student?.name || ''} ${rec.attend_date} 사진`.trim(), 'aria-label': `${student?.name || ''} 출석 사진 보기`.trim(),
+      onclick: (e) => { e.stopPropagation(); openPhoto(rec, student); },
+    }, photo ? h('img', { src: photo, alt: '', loading: 'lazy' }) : h('span', { text: '📷' }));
+  }
+
+  /** 한 학생의 기간 내 사진 모아 보기 */
+  function openStudentPhotos(student, list) {
+    const shots = list.filter((r) => r.has_photo);
+    const body = shots.length
+      ? h('div', { class: 'photo-grid' }, ...shots.map((r) => {
+        if (!photoOf(r)) loadPhotos().then(() => { /* 늦게 온 사진은 다시 열면 보인다 */ });
+        return h('button', { class: 'photo-cell', type: 'button', onclick: () => openPhoto(r, student) },
+          photoOf(r) ? h('img', { src: photoOf(r), alt: '', loading: 'lazy' }) : h('span', { class: 'tiny muted', text: '불러오는 중' }),
+          h('span', { class: 'tiny', text: `${shortDate(r.attend_date)} · ${r.status}` }));
+      }))
+      : h('div', { class: 'empty', text: '이 기간에는 저장된 사진이 없습니다.' });
+    openModal({ title: `${student?.name || ''} 출석 사진`, wide: true, body });
   }
 
   function render() {
@@ -130,7 +182,7 @@ export async function mount(root) {
         for (const r of list) c[r.status] += 1;
         const n = list.length;
         const okr = n ? Math.round(((c.출석 + c.지각 + c.공결) / n) * 1000) / 10 : 0;
-        return { s, c, n, rate: okr };
+        return { s, c, n, list, rate: okr };
       });
       rows.sort((a, b) => b.rate - a.rate || (a.s.student_no || '').localeCompare(b.s.student_no || '', 'ko', { numeric: true }));
 
@@ -143,17 +195,29 @@ export async function mount(root) {
           h('table', {},
             h('thead', {}, h('tr', {},
               scope === 'all' ? h('th', { text: '반' }) : null,
-              h('th', { text: '번호' }), h('th', { text: '이름' }),
+              h('th', { text: '번호' }), h('th', { text: '이름' }), h('th', { text: '사진' }),
               ...STATUSES.map((s) => h('th', {}, h('span', { class: 'th-full', text: s }), h('span', { class: 'th-short', text: STATUS_SHORT[s] }))), h('th', { text: '기록' }), h('th', { text: '출석률' }))),
-            h('tbody', {}, rows.map(({ s, c, n, rate: rr }) => h('tr', {},
-              scope === 'all' ? h('td', { class: 'tiny muted', text: classOf.get(s.class_id)?.name || '-' }) : null,
-              h('td', { class: 'num', text: s.student_no || '–' }),
-              h('td', {}, h('b', { text: s.name })),
-              ...STATUSES.map((st) => h('td', { class: 'num cnt', text: c[st] ? String(c[st]) : '·' })),
-              h('td', { class: 'cnt', text: String(n) }),
-              h('td', { class: 'rate-cell' },
-                h('progress', { value: String(rr), max: '100' }),
-                h('span', { text: `${rr}%` }))))))),
+            h('tbody', {}, rows.map(({ s, c, n, list, rate: rr }) => {
+              const shots = list.filter((r) => r.has_photo);
+              return h('tr', {},
+                scope === 'all' ? h('td', { class: 'tiny muted', text: classOf.get(s.class_id)?.name || '-' }) : null,
+                h('td', { class: 'num', text: s.student_no || '–' }),
+                h('td', {}, h('b', { text: s.name })),
+                h('td', { class: 'photo-cell' }, shots.length
+                  ? h('button', {
+                    class: 'rec-thumb multi', type: 'button',
+                    title: `${s.name} 사진 ${shots.length}장`, 'aria-label': `${s.name} 출석 사진 ${shots.length}장 보기`,
+                    onclick: (e) => { e.stopPropagation(); openStudentPhotos(s, list); },
+                  },
+                    photoOf(shots[0]) ? h('img', { src: photoOf(shots[0]), alt: '', loading: 'lazy' }) : h('span', { text: '📷' }),
+                    shots.length > 1 ? h('i', { class: 'rec-thumb-n', text: `+${shots.length - 1}` }) : null)
+                  : h('span', { class: 'tiny muted', text: '·' })),
+                ...STATUSES.map((st) => h('td', { class: 'num cnt', text: c[st] ? String(c[st]) : '·' })),
+                h('td', { class: 'cnt', text: String(n) }),
+                h('td', { class: 'rate-cell' },
+                  h('progress', { value: String(rr), max: '100' }),
+                  h('span', { text: `${rr}%` })));
+            })))),
         h('p', { class: 'tiny muted', text: `기간 ${longDate(from)} ~ ${longDate(to)} · 기록이 없는 날은 계산에서 빠집니다.` }),
       );
       return;
@@ -182,12 +246,14 @@ export async function mount(root) {
           h('div', { class: 'day-body' },
             ...STATUSES.filter((s) => counts[s]).map((s) => h('div', {},
               h('span', { class: 'k', text: s }),
-              h('span', { text: list.filter((r) => r.status === s).map((r) => {
+              h('span', { class: 'day-list' }, ...list.filter((r) => r.status === s).map((r) => {
                 const st = nameOf.get(r.student_id);
-                return `${st?.name || '?'}${r.method === 'face' ? ' ⚡' : ''}`;
-              }).join(', ') })))));
+                return h('span', { class: 'day-chip' },
+                  h('span', { text: `${st?.name || '?'}${r.method === 'face' ? ' ⚡' : ''}` }),
+                  photoThumb(r, st));
+              }))))));
       }),
-      h('p', { class: 'tiny muted', text: '⚡ = 얼굴 인식으로 기록' }),
+      h('p', { class: 'tiny muted', text: '⚡ = 얼굴 인식 기록 · 📷 를 누르면 출석 인정 순간 사진을 봅니다.' }),
     );
   }
 
@@ -202,13 +268,13 @@ export async function mount(root) {
   }
 
   function exportDetailCSV(recs, nameOf, classOf) {
-    const head = ['날짜', '반', '번호', '이름', '상태', '방식', '일치도(%)', '기록시각'];
+    const head = ['날짜', '반', '번호', '이름', '상태', '방식', '일치도(%)', '기록시각', '사진'];
     const data = recs.slice().sort((a, b) => a.attend_date.localeCompare(b.attend_date) || a.student_id - b.student_id)
       .map((r) => {
         const s = nameOf.get(r.student_id);
         return [r.attend_date, classOf.get(r.class_id)?.name || '', s?.student_no || '', s?.name || '', r.status,
           r.method === 'face' ? '얼굴' : '수동', r.confidence != null ? Math.round(r.confidence * 100) : '',
-          new Date(r.checked_at).toLocaleString('ko-KR')];
+          new Date(r.checked_at).toLocaleString('ko-KR'), r.has_photo ? '있음' : ''];
       });
     downloadCSV(`별무리_출석기록_${from}_${to}.csv`, [head, ...data]);
     toast('CSV를 내려받았습니다.', 'ok');

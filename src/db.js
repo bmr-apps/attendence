@@ -6,6 +6,9 @@ const unwrap = ({ data, error }) => {
   return data;
 };
 
+// 목록 조회에 쓰는 칸 (사진 본문 photo_data 는 무거워서 records() 기본 조회에서 뺴다)
+const RECORD_FIELDS = 'id, class_id, student_id, attend_date, status, method, confidence, checked_at, note, has_photo';
+
 export const db = {
   // ---------------- 교사 명부 ----------------
   async teacherRow(userId) {
@@ -78,20 +81,32 @@ export const db = {
   },
 
   // ---------------- 출석 기록 ----------------
-  /** from~to (포함) 기록 */
-  async records({ from, to, classId = null }) {
+  /** from~to (포함) 기록. 사진 본문(photo_data)은 무거우므로 따로 photosFor() 로 가져온다. */
+  async records({ from, to, classId = null, withPhotos = false }) {
     let q = supabase.from('attendance_records')
-      .select('id, class_id, student_id, attend_date, status, method, confidence, checked_at, note')
+      .select(withPhotos ? `${RECORD_FIELDS}, photo_data` : RECORD_FIELDS)
       .gte('attend_date', from).lte('attend_date', to);
     if (classId !== null && classId !== undefined) q = q.eq('class_id', classId);
     return unwrap(await q.order('attend_date'));
   },
-  /** 같은 학생·같은 날 기록을 만들거나 바꾼다 */
-  async mark({ classId, studentId, date, status, method = 'manual', confidence = null, note = null }) {
-    return unwrap(await supabase.from('attendance_records').upsert({
+  /** 사진이 있는 기록의 사진만 한 번에 (목록 썸네일용). 반환: Map(id → data URL) */
+  async photosFor(ids = []) {
+    const list = Array.from(new Set(ids.filter((v) => v !== null && v !== undefined))).slice(0, 200);
+    if (!list.length) return new Map();
+    const rows = unwrap(await supabase.from('attendance_records').select('id, photo_data').in('id', list));
+    const map = new Map();
+    for (const r of rows || []) if (r.photo_data) map.set(r.id, r.photo_data);
+    return map;
+  },
+  /** 같은 학생·같은 날 기록을 만들거나 바꾼다. photoData 를 주지 않으면 기존 사진은 그대로 둔다. */
+  async mark({ classId, studentId, date, status, method = 'manual', confidence = null, note = null, photoData = null }) {
+    const row = {
       class_id: classId, student_id: studentId, attend_date: date, status,
       method, confidence, checked_at: new Date().toISOString(), note,
-    }, { onConflict: 'student_id,attend_date' }).select().single());
+    };
+    // upsert 는 넘긴 칸만 바뀐다 → 사진을 안 넘기면 예전 사진이 지워지지 않는다
+    if (photoData) row.photo_data = photoData;
+    return unwrap(await supabase.from('attendance_records').upsert(row, { onConflict: 'student_id,attend_date' }).select().single());
   },
   async unmark(studentId, date) {
     unwrap(await supabase.from('attendance_records').delete().eq('student_id', studentId).eq('attend_date', date));

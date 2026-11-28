@@ -2,7 +2,9 @@
 
 별무리학교 교사를 위한 **출석 관리 앱**입니다. 반·명단을 관리하고, 브라우저 안에서 도는 얼굴 인식으로 자동 출석을 찍고, 출석부와 CSV 를 내려받습니다.
 
-- **얼굴 인식 출석** — `@vladmandic/face-api`(npm 번들, 외부 CDN 없음)를 브라우저에서 돌립니다. 모델 가중치는 `public/models/` 에 있고 `/attendence/models/` 에서 읽습니다. 카메라 영상은 기기 밖으로 나가지 않으며, 서버에는 **숫자 128개 특징 벡터만** 저장합니다(사진 저장 없음, 여러 각도 등록 지원).
+- **얼굴 인식 출석** — `@vladmandic/face-api`(npm 번들, 외부 CDN 없음)를 브라우저에서 돌립니다. 모델 가중치는 `public/models/` 에 있고 `/attendence/models/` 에서 읽습니다. 카메라 영상은 기기 밖으로 나가지 않으며, 서버에는 **숫자 128개 특징 벡터**를 저장합니다(여러 각도 등록 지원).
+- **카메라 배경** — `@mediapipe/tasks-vision` 의 `ImageSegmenter`(`selfie_segmenter.tflite`)를 `public/mediapipe/` 에 두고 이 앱 주소에서 직접 불러옵니다(외부 CDN 없음). `실제 배경` · `배경 흐림` · 내장 배경 6종(`public/backgrounds/*.svg`) · `내 이미지` 업로드 중에서 고르고, 사람만 남긴 화면을 실시간으로 합성합니다. 세그멘테이션이 안 되는 기기에서는 자동으로 `실제 배경` 으로 돌아갑니다.
+- **출석 사진** — 출석이 인정되는 순간 고른 배경을 합성한 화면을 가로 480px JPEG 로 찍어 그 기록에 함께 저장합니다(`photo_data`, 선택). 출석 체크·출석부에서 썸네일을 눌러 크게 보고 내려받을 수 있으며, 교사만 열람합니다. [자동 사진 촬영]을 끄면 저장하지 않습니다.
 - **명단 관리** — 반 생성, 학생 개별 추가, 엑셀·텍스트 일괄 붙여넣기, 명단 CSV.
 - **출석 체크** — 실시간 얼굴 인식과 이름/초성 검색 + 원터치 상태 변경(출석·지각·결석·조퇴·공결)을 한 화면에.
 - **출석부** — 기간·반별 학생 요약, 날짜별 명단, 출석률, CSV(엑셀에서 바로 열림).
@@ -18,7 +20,7 @@
 |---|---|
 | `attendence.classes` | 반/그룹 (id, name, description, created_by, created_at) |
 | `attendence.students` | 학생 (id, class_id, student_no, name, face_descriptor jsonb, memo, created_at) |
-| `attendence.attendance_records` | 출석 (class_id, student_id, attend_date, status, method, confidence, checked_at, note, unique(student_id, attend_date)) |
+| `attendence.attendance_records` | 출석 (class_id, student_id, attend_date, status, method, confidence, checked_at, note, photo_data text, has_photo boolean generated, unique(student_id, attend_date)) |
 | `attendence.teachers` | 교사 명부 (user_id, email, name, role) — 모든 정책의 기준 |
 | `attendence.teacher_requests` | 교사 권한 요청 (기존 교사가 승인) |
 

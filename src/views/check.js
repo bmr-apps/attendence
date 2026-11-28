@@ -1,11 +1,18 @@
-// 출석 체크 — 실시간 얼굴 인식 + 이름/초성 검색 + 원터치 상태 변경
+// 출석 체크 — 실시간 얼굴 인식 + 이름/초성 검색 + 원터치 상태 변경 + 카메라 배경
 import { db } from '../db.js';
 import { state, currentClass, refreshClasses, rememberClass, go } from '../state.js';
 import { local } from '../store.js';
 import { h, isoDate, longDate, matchesName, STATUSES, STATUS_KEY, STATUS_SHORT, toast, errText } from '../util.js';
 import { ensureModels, detect, buildPool, match, startCamera, stopCamera, backendName } from '../face.js';
+import {
+  BACKGROUNDS, CUSTOM_ID, backgroundById, loadImage, shrinkImageFile,
+  ensureSegmenter, segmenterState, segmentFrame, Compositor, captureVideoFrame,
+} from '../bg.js';
+import { openPhotoModal } from '../photo.js';
 
 const COOLDOWN_MS = 60 * 1000;
+const PHOTO_WIDTH = 480;
+const PHOTO_QUALITY = 0.75;
 
 export async function mount(root) {
   if (!state.classes.length) {
@@ -26,11 +33,15 @@ export async function mount(root) {
   let date = isoDate();
   let students = [];
   let recMap = new Map();
+  let photoMap = new Map();       // record id → 사진 data URL (썸네일용)
   let filter = 'all';
   let query = '';
   let running = false;
   let busy = false;
   let timer = null;
+  let paintFrame = null;
+  let segBusy = false;
+  let segFailed = false;
   let pool = [];
   let threshold = Number(local.get('threshold', 0.5));
   if (!Number.isFinite(threshold) || threshold < 0.3 || threshold > 0.65) threshold = 0.5;
@@ -38,6 +49,13 @@ export async function mount(root) {
   const streak = new Map();
   const logs = [];
   let destroyed = false;
+
+  // ---------------- 배경 설정 (기기에 기억) ----------------
+  let bgMode = String(local.get('bg', 'real') || 'real');
+  let customBg = local.get('bgImage', null);
+  if (bgMode === CUSTOM_ID && !customBg) bgMode = 'real';
+  if (!BACKGROUNDS.some((b) => b.id === bgMode) && bgMode !== CUSTOM_ID) bgMode = 'real';
+  let autoShot = local.get('autoShot', true) !== false;
 
   // ---------------- 뼈대 ----------------
   const classSelect = h('select', {
@@ -57,7 +75,8 @@ export async function mount(root) {
 
   const camState = h('span', { class: 'pill', text: '대기' });
   const video = h('video', { playsinline: true, muted: true, autoplay: true });
-  const canvas = h('canvas');
+  const compo = h('canvas', { class: 'cam-compo', 'aria-hidden': 'true' });
+  const canvas = h('canvas', { class: 'cam-overlay', 'aria-hidden': 'true' });
   const camEmptyText = h('p', { text: '카메라를 켜면 등록된 학생 얼굴을 실시간으로 찾아 자동으로 출석을 기록합니다.' });
   const camStartBtn = h('button', { class: 'btn', type: 'button', onclick: () => startCam() }, '카메라 시작');
   const camEmpty = h('div', { class: 'cam-empty' },
@@ -66,7 +85,87 @@ export async function mount(root) {
       h('circle', { cx: '24', cy: '25', r: '6.5' }),
       h('path', { d: 'M18 14l2.5-4h7l2.5 4', stroke: '#FFDC1A' })),
     camEmptyText, camStartBtn);
-  const camStage = h('div', { class: 'cam-stage' }, video, canvas, camEmpty);
+  const camStage = h('div', { class: 'cam-stage' }, video, compo, canvas, camEmpty);
+
+  // ---------------- 배경 선택 바 ----------------
+  const compositor = new Compositor(compo);
+  compo.hidden = true;
+
+  const bgChips = h('div', { class: 'bg-chips', role: 'group', 'aria-label': '카메라 배경' });
+  const fileInput = h('input', {
+    type: 'file', accept: 'image/*', class: 'bg-file', 'aria-label': '내 배경 이미지 파일',
+    onchange: (e) => { const f = e.target.files?.[0]; if (f) setCustomBackground(f); e.target.value = ''; },
+  });
+  const autoShotInput = h('input', {
+    type: 'checkbox', checked: autoShot,
+    onchange: (e) => {
+      autoShot = e.target.checked;
+      local.set('autoShot', autoShot);
+      toast(autoShot ? '출석 인정 순간에 사진을 함께 저장합니다.' : '사진 없이 출석만 저장합니다.', autoShot ? 'ok' : 'warn');
+    },
+  });
+  const bgNote = h('p', { class: 'tiny muted bg-note' });
+
+  function iconFor(id) {
+    if (id === 'real') {
+      return h('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' },
+        h('rect', { x: '3', y: '4', width: '18', height: '16' }),
+        h('circle', { cx: '12', cy: '10', r: '2.6' }),
+        h('path', { d: 'M7 18c1.2-2.6 3-3.6 5-3.6s3.8 1 5 3.6' }));
+    }
+    if (id === 'blur') {
+      return h('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' },
+        h('circle', { cx: '8', cy: '9', r: '3', opacity: '.5' }),
+        h('circle', { cx: '15', cy: '9', r: '3', opacity: '.3' }),
+        h('circle', { cx: '11', cy: '16', r: '3', opacity: '.4' }),
+        h('path', { d: 'M3 20h18', 'stroke-dasharray': '3 4' }));
+    }
+    return null;
+  }
+
+  function chip(def) {
+    const on = def.id === bgMode;
+    return h('button', {
+      class: `bg-chip${on ? ' on' : ''}`, type: 'button', dataset: { bg: def.id },
+      'aria-pressed': on ? 'true' : 'false',
+      onclick: () => chooseBg(def.id),
+    },
+      def.src ? h('img', { class: 'bg-thumb', src: def.src, alt: '', loading: 'lazy' }) : h('span', { class: 'bg-ico' }, iconFor(def.id)),
+      h('span', { class: 'bg-t', text: def.label }));
+  }
+
+  function renderBgChips() {
+    const items = BACKGROUNDS.map(chip);
+    if (customBg) {
+      const def = { id: CUSTOM_ID, label: '내 이미지', src: customBg };
+      const on = bgMode === CUSTOM_ID;
+      items.push(h('span', { class: 'bg-chip-wrap' },
+        h('button', {
+          class: `bg-chip${on ? ' on' : ''}`, type: 'button', dataset: { bg: CUSTOM_ID },
+          'aria-pressed': on ? 'true' : 'false', onclick: () => chooseBg(CUSTOM_ID),
+        },
+          h('img', { class: 'bg-thumb', src: customBg, alt: '', loading: 'lazy' }),
+          h('span', { class: 'bg-t', text: def.label })),
+        h('button', {
+          class: 'bg-chip-x', type: 'button', title: '내 배경 이미지 지우기', 'aria-label': '내 배경 이미지 지우기',
+          onclick: () => clearCustomBackground(),
+        }, '✕')));
+    }
+    items.push(h('button', { class: 'bg-chip bg-upload', type: 'button', onclick: () => fileInput.click() },
+      h('span', { class: 'bg-ico', 'aria-hidden': 'true', text: '＋' }),
+      h('span', { class: 'bg-t', text: '내 이미지' })));
+    bgChips.replaceChildren(...items);
+  }
+
+  const bgBar = h('div', { class: 'bg-bar' },
+    h('div', { class: 'bg-bar-head' },
+      h('span', { class: 'bg-title', text: '카메라 배경' }),
+      h('label', { class: 'switch', title: '출석이 인정되는 순간 배경이 적용된 사진을 함께 저장합니다' },
+        autoShotInput, h('span', { class: 'switch-ui', 'aria-hidden': 'true' }),
+        h('span', { class: 'switch-t', text: '자동 사진 촬영' }))),
+    bgChips,
+    bgNote,
+    fileInput);
 
   const camStopBtn = h('button', { class: 'btn btn-sm', type: 'button', disabled: true, onclick: () => stopCam() }, '정지');
   const thrLabel = h('b', { text: threshold.toFixed(2) });
@@ -109,6 +208,7 @@ export async function mount(root) {
           h('h2', { text: '얼굴 인식 출석' }),
           camState),
         camStage,
+        bgBar,
         h('div', { class: 'cam-foot' },
           camStopBtn,
           h('span', { class: 'grow' }),
@@ -124,6 +224,9 @@ export async function mount(root) {
         rowsEl,
         rosterMeta)),
   );
+
+  renderBgChips();
+  updateBgNote();
 
   // ---------------- 데이터 ----------------
   async function loadStudents() {
@@ -156,7 +259,19 @@ export async function mount(root) {
       recMap = new Map();
       toast(errText(e), 'err');
     }
+    await loadPhotos();
     renderAll();
+  }
+
+  /** 사진이 있는 기록의 사진만 모아 온다 (목록 썸네일) */
+  async function loadPhotos() {
+    const ids = [];
+    for (const r of recMap.values()) if (r.has_photo && !photoMap.has(r.id)) ids.push(r.id);
+    if (!ids.length) return;
+    try {
+      const map = await db.photosFor(ids);
+      for (const [id, data] of map) photoMap.set(id, data);
+    } catch { /* 사진은 없어도 출석 체크에 지장 없음 */ }
   }
 
   function renderAll() {
@@ -168,7 +283,8 @@ export async function mount(root) {
   function renderMeta() {
     const withFace = students.filter((s) => s.face_descriptor).length;
     const done = students.filter((s) => recMap.has(s.id)).length;
-    rosterMeta.textContent = `얼굴 등록 ${withFace}명 / 전체 ${students.length}명 · 오늘 기록 ${done}건`;
+    const shots = students.filter((s) => recMap.get(s.id)?.has_photo).length;
+    rosterMeta.textContent = `얼굴 등록 ${withFace}명 / 전체 ${students.length}명 · 오늘 기록 ${done}건${shots ? ` · 사진 ${shots}장` : ''}`;
   }
 
   function renderSummary() {
@@ -199,6 +315,27 @@ export async function mount(root) {
     rowsEl.replaceChildren(...list.map((s) => rowFor(s)));
   }
 
+  function photoButton(student, rec) {
+    if (!rec?.has_photo) return null;
+    const photo = photoMap.get(rec.id);
+    return h('button', {
+      class: `row-photo${photo ? '' : ' pending'}`, type: 'button',
+      title: `${student.name} 출석 사진 보기`, 'aria-label': `${student.name} 출석 사진 보기`,
+      dataset: { photo: String(rec.id) },
+      onclick: (e) => {
+        e.stopPropagation();
+        if (!photo) { toast('사진을 아직 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.', 'warn'); return; }
+        openPhotoModal({
+          photo, name: student.name, status: rec.status, date: rec.attend_date,
+          checkedAt: rec.checked_at, method: rec.method, confidence: rec.confidence,
+        });
+      },
+    },
+      photo
+        ? h('img', { src: photo, alt: '', loading: 'lazy' })
+        : h('span', { class: 'row-photo-ico', 'aria-hidden': 'true', text: '📷' }));
+  }
+
   function rowFor(student) {
     const rec = recMap.get(student.id);
     const key = rec ? STATUS_KEY[rec.status] : 'none';
@@ -211,8 +348,10 @@ export async function mount(root) {
     const row = h('li', { class: `row-item${rec ? ' done' : ''}`, dataset: { id: String(student.id) } },
       h('span', { class: 'row-num', text: student.student_no || '·' }),
       h('span', { class: 'row-name' },
-        h('b', { text: student.name }),
-        h('small', { text: rec ? `${rec.status} · ${rec.method === 'face' ? '얼굴' : '수동'}${rec.confidence != null ? ` ${Math.round(rec.confidence * 100)}%` : ''}` : (student.face_descriptor ? '얼굴 등록됨' : '얼굴 미등록') })),
+        h('span', { class: 'row-name-t' },
+          h('b', { text: student.name }),
+          h('small', { text: rec ? `${rec.status} · ${rec.method === 'face' ? '얼굴' : '수동'}${rec.confidence != null ? ` ${Math.round(rec.confidence * 100)}%` : ''}` : (student.face_descriptor ? '얼굴 등록됨' : '얼굴 미등록') })),
+        photoButton(student, rec)),
       h('span', { class: `st ${key}`, text: rec ? rec.status : '미체크' }),
       quick);
     return row;
@@ -231,9 +370,11 @@ export async function mount(root) {
     try {
       if (existing && existing.status === status) {
         await db.unmark(student.id, date);
+        if (existing.id) photoMap.delete(existing.id);
         recMap.delete(student.id);
         toast(`${student.name} · 기록을 지웠습니다.`, 'warn');
       } else {
+        // 손으로 바꿀 때는 photo_data 를 넘기지 않는다 → 찍혀 있던 사진은 그대로 남는다
         const rec = await db.mark({
           classId: student.class_id, studentId: student.id, date, status, method: 'manual',
         });
@@ -275,6 +416,10 @@ export async function mount(root) {
       setCamState('모델 준비 중', 'pill pill-yellow');
       await ensureModels((msg) => { setCamState(msg, 'pill pill-yellow'); modelState.textContent = msg; });
       modelState.textContent = `준비 완료 · ${backendName()}`;
+
+      // 배경 합성은 얼굴 인식이 준비된 뒤에 따로 켠다 (실패해도 출석 체크는 그대로)
+      if (bgMode !== 'real') await applyBackground(true);
+
       setCamState('인식 중', 'pill pill-green');
       loop();
     } catch (e) {
@@ -296,14 +441,152 @@ export async function mount(root) {
   function stopCam() {
     running = false;
     if (timer) { clearTimeout(timer); timer = null; }
+    stopPaint();
     stopCamera(video);
     camEmpty.hidden = false;
     camStartBtn.disabled = false;
     camStopBtn.disabled = true;
+    compo.hidden = true;
     setCamState('대기');
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     pushLog('카메라를 껐습니다.');
+  }
+
+  // ---------------- 배경 ----------------
+  function updateBgNote() {
+    if (segFailed) {
+      bgNote.textContent = '이 기기에서는 배경 합성을 쓸 수 없어 실제 배경으로 표시합니다.';
+      bgNote.hidden = false;
+      return;
+    }
+    if (bgMode === 'real') {
+      bgNote.textContent = '배경을 바꾸면 사람만 남기고 뒤를 가립니다. 첫 준비에 몇 초 걸리고, 영상은 기기 밖으로 나가지 않습니다.';
+      bgNote.hidden = false;
+      return;
+    }
+    bgNote.textContent = segmenterState() === 'loading'
+      ? '배경 분리 모델을 준비하는 중입니다…'
+      : '사람 경계가 어색하면 조명을 밝게 하고 배경에서 조금 떨어져 보세요.';
+    bgNote.hidden = false;
+  }
+
+  async function ensureBgReady() {
+    if (segFailed) return false;
+    try {
+      const before = segmenterState();
+      if (before !== 'ready') updateBgNote();
+      await ensureSegmenter((msg) => {
+        // 카메라를 켠 뒤에는 상태 표시를 '인식 중' 으로 두고, 준비 안내는 배경 안내줄에만 보여 준다
+        if (!running) { setCamState(msg, 'pill pill-yellow'); modelState.textContent = msg; }
+        bgNote.textContent = msg;
+        bgNote.hidden = false;
+      });
+      if (running) setCamState('인식 중', 'pill pill-green');
+      updateBgNote();
+      return true;
+    } catch (e) {
+      segFailed = true;
+      console.warn('배경 합성을 준비하지 못했습니다.', e);
+      bgMode = 'real';
+      local.set('bg', 'real');
+      compositor.setBackground('real');
+      stopPaint();
+      compo.hidden = true;
+      renderBgChips();
+      updateBgNote();
+      toast('배경 합성을 준비하지 못해 실제 배경으로 진행합니다. 출석 체크는 그대로 쓸 수 있습니다.', 'warn', 4200);
+      return false;
+    }
+  }
+
+  async function applyBackground(fromStart = false) {
+    const def = backgroundById(bgMode);
+    if (def.kind === 'real') {
+      compositor.setBackground('real');
+      stopPaint();
+      compo.hidden = true;
+      updateBgNote();
+      return;
+    }
+    const ok = await ensureBgReady();
+    if (!ok) return;
+    if (def.kind === 'blur') {
+      compositor.setBackground('blur');
+    } else {
+      const src = def.kind === 'custom' ? customBg : def.src;
+      if (!src) {
+        bgMode = 'real'; local.set('bg', 'real'); compositor.setBackground('real'); renderBgChips(); updateBgNote();
+        return;
+      }
+      try {
+        const img = await loadImage(src);
+        compositor.setBackground('image', img);
+      } catch (e) {
+        toast(errText(e), 'err');
+        bgMode = 'real'; local.set('bg', 'real'); compositor.setBackground('real'); renderBgChips(); updateBgNote();
+        return;
+      }
+    }
+    if (running) {
+      compo.hidden = false;
+      startPaint();
+      if (!fromStart) toast(`배경 · ${def.label}`, 'ok');
+    }
+    updateBgNote();
+  }
+
+  async function chooseBg(id) {
+    bgMode = id;
+    local.set('bg', id);
+    renderBgChips();
+    updateBgNote();
+    await applyBackground();
+  }
+
+  async function setCustomBackground(file) {
+    if (!file.type || !file.type.startsWith('image/')) {
+      toast('이미지 파일만 올릴 수 있습니다.', 'warn');
+      return;
+    }
+    try {
+      const dataUrl = await shrinkImageFile(file);
+      customBg = dataUrl;
+      try { local.set('bgImage', dataUrl); } catch { toast('이미지가 너무 커서 기기에 저장하지 못했습니다. 이번에만 씁니다.', 'warn', 4200); }
+      bgMode = CUSTOM_ID;
+      local.set('bg', CUSTOM_ID);
+      renderBgChips();
+      await applyBackground();
+      toast('내 배경 이미지를 등록했습니다.', 'ok');
+    } catch (e) {
+      toast(errText(e), 'err');
+    }
+  }
+
+  function clearCustomBackground() {
+    customBg = null;
+    local.remove('bgImage');
+    if (bgMode === CUSTOM_ID) { bgMode = 'real'; local.set('bg', 'real'); compositor.setBackground('real'); stopPaint(); compo.hidden = true; }
+    renderBgChips();
+    updateBgNote();
+    toast('내 배경 이미지를 지웠습니다.', 'warn');
+  }
+
+  /** 합성 화면을 매 프레임 다시 그린다 (마스크는 인식 주기마다 새로 들어온다) */
+  function startPaint() {
+    if (paintFrame) return;
+    const step = () => {
+      paintFrame = null;
+      if (!running || bgMode === 'real' || destroyed) return;
+      if (video.readyState >= 2) compositor.render(video);
+      paintFrame = requestAnimationFrame(step);
+    };
+    paintFrame = requestAnimationFrame(step);
+  }
+
+  function stopPaint() {
+    if (paintFrame) cancelAnimationFrame(paintFrame);
+    paintFrame = null;
   }
 
   let nextDelay = 420;
@@ -321,7 +604,7 @@ export async function mount(root) {
           found.push({ det: d, match: m, state: rec?.status || null });
         }
         draw(found);
-        if (date === isoDate()) handleMatches(found);
+        if (date === isoDate()) await handleMatches(found);
       } catch (e) {
         pushLog(`인식 오류: ${errText(e)}`, 'err');
       }
@@ -329,8 +612,19 @@ export async function mount(root) {
       // 느린 기기(CPU 연산)에서는 간격을 늘려 화면이 버벅이지 않게
       const took = performance.now() - started;
       nextDelay = took > 900 ? 1400 : took > 500 ? 800 : 420;
+      // 배경 마스크는 따로 (기다리지 않고) 갱신한다 — 인식 주기를 늦추지 않는다
+      requestMask();
     }
     if (running) timer = setTimeout(loop, nextDelay);
+  }
+
+  function requestMask() {
+    if (bgMode === 'real' || segBusy || segmenterState() !== 'ready') return;
+    segBusy = true;
+    segmentFrame(video, performance.now())
+      .then((mask) => { if (mask) compositor.setMask(mask); })
+      .catch(() => { /* 마스크 실패는 조용히 넘긴다 */ })
+      .finally(() => { segBusy = false; });
   }
 
   function draw(found) {
@@ -373,6 +667,21 @@ export async function mount(root) {
     }
   }
 
+  /** 출석 인정 순간 사진 — 사용자가 고른 배경이 적용된 화면 그대로 */
+  function capturePhoto() {
+    if (!autoShot) return null;
+    try {
+      if (bgMode !== 'real' && !compo.hidden) {
+        const shot = compositor.capture(PHOTO_WIDTH, PHOTO_QUALITY);
+        if (shot) return shot;
+      }
+      return captureVideoFrame(video, PHOTO_WIDTH, PHOTO_QUALITY);
+    } catch (e) {
+      console.warn('출석 사진을 찍지 못했습니다.', e);
+      return null;
+    }
+  }
+
   async function handleMatches(found) {
     const seen = new Set();
     for (const { match: m } of found) {
@@ -391,16 +700,19 @@ export async function mount(root) {
       if ((streak.get(student.id) || 0) < 2) continue;
       cooldown.set(student.id, Date.now());
       streak.delete(student.id);
+      const shot = capturePhoto();
       try {
         const rec = await db.mark({
           classId: student.class_id, studentId: student.id, date,
           status: '출석', method: 'face', confidence: Math.round(m.confidence * 1000) / 1000,
+          photoData: shot,
         });
         recMap.set(student.id, rec);
+        if (shot && rec?.id) photoMap.set(rec.id, shot);
         renderAll();
         flash(student.id);
-        toast(`${student.name} · 출석 (일치 ${Math.round(m.confidence * 100)}%)`, 'face', 2200);
-        pushLog(`${student.name} 출석 · ${Math.round(m.confidence * 100)}%`);
+        toast(`${student.name} · 출석 (일치 ${Math.round(m.confidence * 100)}%)${shot ? ' · 사진 저장' : ''}`, 'face', 2200);
+        pushLog(`${student.name} 출석 · ${Math.round(m.confidence * 100)}%${shot ? ' · 사진' : ''}`);
       } catch (e) {
         pushLog(`저장 실패: ${errText(e)}`, 'err');
       }
@@ -410,12 +722,15 @@ export async function mount(root) {
 
   // ---------------- 시작 ----------------
   await loadStudents();
+  // 배경을 바꿔 두었으면 모델을 미리 준비해 둔다 (카메라를 켤 때 기다리지 않게)
+  if (bgMode !== 'real' && !segFailed) ensureBgReady();
 
   return {
     destroy() {
       destroyed = true;
       running = false;
       if (timer) clearTimeout(timer);
+      stopPaint();
       stopCamera(video);
     },
   };

@@ -9,6 +9,7 @@
     "db:migrate": "node scripts/db-migrate.mjs"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
     "@supabase/supabase-js": "^2.119.0",
     "@vladmandic/face-api": "^1.7.15",
     "pretendard": "^1.3.9"

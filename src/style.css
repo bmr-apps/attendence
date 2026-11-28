@@ -162,7 +162,9 @@ button { font: inherit; color: inherit; }
 .cam-stage { position: relative; aspect-ratio: 4 / 3; background: #111; border: var(--line); overflow: hidden; }
 .cam-stage video { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); background: #111; }
 .cam-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.cam-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 20px; color: #fff; background: #1b1b1b; }
+.cam-stage .cam-compo { z-index: 1; }
+.cam-stage .cam-overlay { z-index: 2; }
+.cam-empty { z-index: 3; position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 20px; color: #fff; background: #1b1b1b; }
 .cam-empty svg { width: 54px; height: 54px; }
 .cam-empty p { font-size: 13px; color: #d6d6d0; max-width: 30ch; }
 .cam-empty .btn { background: var(--yellow); }
@@ -174,6 +176,54 @@ button { font: inherit; color: inherit; }
 .cam-log { margin-top: 10px; border: var(--line); background: var(--paper); padding: 8px 10px; font-size: 12.5px; max-height: 96px; overflow-y: auto; }
 .cam-log div { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-bottom: 1px dashed #d5d1c4; }
 .cam-log div:last-child { border-bottom: 0; }
+
+/* ---------------- 카메라 배경 선택 ---------------- */
+.bg-bar { margin-top: 10px; border: var(--line); background: var(--paper); padding: 8px 10px; }
+.bg-bar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.bg-title { font-size: 12.5px; font-weight: 900; letter-spacing: -0.01em; }
+.bg-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.bg-chip { display: inline-flex; align-items: center; gap: 6px; flex: none; border: var(--line); background: #fff; padding: 4px 9px 4px 4px; font-size: 12px; font-weight: 800; cursor: pointer; }
+.bg-chip:hover { background: var(--blue-soft); }
+.bg-chip.on { background: var(--ink); color: #fff; box-shadow: 2px 2px 0 var(--blue); }
+.bg-chip .bg-thumb { width: 34px; height: 26px; object-fit: cover; border: 1px solid var(--ink); display: block; }
+.bg-chip .bg-ico { width: 26px; height: 24px; display: grid; place-items: center; border: 1px solid currentColor; flex: none; }
+.bg-chip .bg-ico svg { width: 18px; height: 18px; }
+.bg-t { white-space: nowrap; }
+.bg-chip-wrap { position: relative; display: inline-flex; flex: none; padding: 6px 6px 0 0; }
+.bg-chip-x { position: absolute; top: 0; right: 0; width: 18px; height: 18px; border: var(--line); background: var(--red); color: #fff; font-size: 10px; font-weight: 900; line-height: 1; cursor: pointer; padding: 0; }
+.bg-upload { padding-left: 9px; border-style: dashed; }
+.bg-file { display: none; }
+.bg-note { margin-top: 7px; }
+.switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-size: 12.5px; font-weight: 800; user-select: none; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch-ui { position: relative; width: 38px; height: 20px; border: var(--line); background: #fff; flex: none; }
+.switch-ui::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 12px; background: var(--muted); transition: transform .12s ease, background .12s ease; }
+.switch input:checked + .switch-ui { background: var(--green-soft); }
+.switch input:checked + .switch-ui::after { transform: translateX(18px); background: var(--green); }
+.switch input:focus-visible + .switch-ui { outline: 3px solid var(--blue); outline-offset: 2px; }
+.switch-t { white-space: nowrap; }
+
+/* ---------------- 출석 사진 ---------------- */
+.row-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row-name-t { min-width: 0; flex: 1; }
+.row-photo { flex: none; width: 34px; height: 26px; padding: 0; border: var(--line); background: #fff; cursor: pointer; display: grid; place-items: center; overflow: hidden; }
+.row-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.row-photo-ico { font-size: 13px; line-height: 1; }
+.row-name small { font-size: 10.5px; color: var(--muted); }
+.rec-thumb { position: relative; width: 38px; height: 28px; padding: 0; border: var(--line); background: #fff; cursor: pointer; display: grid; place-items: center; overflow: hidden; }
+.rec-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rec-thumb.multi { width: 44px; }
+.rec-thumb-n { position: absolute; right: 0; bottom: 0; background: var(--ink); color: #fff; font-size: 9px; font-style: normal; font-weight: 900; padding: 0 3px; line-height: 1.4; }
+.rec-thumb.pending { border-style: dashed; font-size: 12px; }
+.photo-cell { width: 56px; }
+.day-list { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.day-chip { display: inline-flex; align-items: center; gap: 4px; }
+.rec-thumb.day { width: 30px; height: 22px; }
+.photo-view { border: var(--line); background: #111; }
+.photo-full { display: block; width: 100%; height: auto; }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.photo-grid .photo-cell, .photo-grid button.photo-cell { display: flex; flex-direction: column; gap: 4px; width: auto; border: var(--line); background: #fff; padding: 6px; cursor: pointer; text-align: left; }
+.photo-grid img { width: 100%; height: 96px; object-fit: cover; display: block; border: 1px solid var(--ink); }
 
 .roster-card { padding: 14px; }
 .roster-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; flex-wrap: wrap; }
@@ -350,6 +400,11 @@ td.actions .btn { margin-right: 4px; }
   .head-actions { width: 100%; }
   .head-actions .select { flex: 1; }
   .cam-foot .grow { display: none; }
+  .bg-bar-head { flex-wrap: wrap; }
+  .bg-chip { font-size: 11.5px; }
+  .bg-chip .bg-thumb { width: 30px; height: 23px; }
+  .photo-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+  .photo-grid img { height: 74px; }
   .stat b { font-size: 20px; }
   .gate-copy h1 { font-size: 30px; }
   .feature-list li { padding: 10px; }

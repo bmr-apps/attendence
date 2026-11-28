@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <!-- 별밤 교실 (별무리 밤하늘) -->
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1338"/>
+      <stop offset="0.55" stop-color="#243a72"/>
+      <stop offset="1" stop-color="#4a5f9c"/>
+    </linearGradient>
+    <radialGradient id="moonGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff6cf" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#fff6cf" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#night)"/>
+  <circle cx="640" cy="130" r="150" fill="url(#moonGlow)"/>
+  <circle cx="640" cy="130" r="56" fill="#fff6cf"/>
+  <circle cx="662" cy="116" r="48" fill="#243a72" opacity="0.92"/>
+  <g fill="#ffffff">
+    <circle cx="92" cy="86" r="3"/>
+    <circle cx="152" cy="140" r="2.4"/>
+    <circle cx="228" cy="72" r="2.8"/>
+    <circle cx="296" cy="126" r="2"/>
+    <circle cx="360" cy="62" r="3.2"/>
+    <circle cx="452" cy="118" r="2.2"/>
+    <circle cx="512" cy="56" r="2.6"/>
+    <circle cx="724" cy="248" r="2.4"/>
+    <circle cx="176" cy="232" r="2.6"/>
+    <circle cx="400" cy="196" r="2"/>
+    <circle cx="70" cy="300" r="2.2"/>
+    <circle cx="560" cy="330" r="2.6"/>
+  </g>
+  <g fill="#ffdc1a" opacity="0.95">
+    <path d="M300 250l7 18 20 1-15 13 5 19-17-11-17 11 5-19-15-13 20-1z"/>
+    <path d="M470 220l5 13 15 1-11 9 4 14-13-8-13 8 4-14-11-9 15-1z" opacity="0.85"/>
+  </g>
+  <path d="M0 470c110-56 210-44 300-8s200 44 320 4 140-24 180-10v144H0z" fill="#131c40"/>
+  <path d="M0 522c130-34 240-8 340 10s240 20 460-16v84H0z" fill="#0a1130"/>
+  <g fill="#1b2a56" opacity="0.9">
+    <rect x="150" y="404" width="70" height="78"/>
+    <rect x="600" y="396" width="86" height="86"/>
+  </g>
+  <g fill="#ffe066">
+    <rect x="166" y="422" width="14" height="14"/>
+    <rect x="190" y="422" width="14" height="14"/>
+    <rect x="616" y="414" width="16" height="16"/>
+    <rect x="648" y="414" width="16" height="16"/>
+    <rect x="616" y="444" width="16" height="16"/>
+  </g>
+</svg>
