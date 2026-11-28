@@ -226,7 +226,8 @@ async function route(user) {
 }
 
 async function start() {
-  applyAppInfo(' · BMR APPS');
+  // 허브의 앱 이름을 문서 제목에 먼저 넣어 두고(비동기), 셀프 출석이면 그 위에 제목을 다시 정한다.
+  await applyAppInfo(' · BMR APPS');
   // 세션이 아주 없을 때도 화면이 멈추지 않게 (여기서 OAuth 로 돌아온 주소의 토큰도 정리된다)
   const { data } = await supabase.auth.getSession().catch(() => ({ data: null }));
 
