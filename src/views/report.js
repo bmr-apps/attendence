@@ -109,13 +109,17 @@ export async function mount(root) {
     return rec?.has_photo ? photoMap.get(rec.id) || null : null;
   }
 
-  function openPhoto(rec, student) {
+  function openPhoto(rec, student, afterDelete = null) {
     const photo = photoOf(rec);
     if (!photo) { toast('사진을 아직 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.', 'warn'); return; }
     openPhotoModal({
       photo, name: student?.name || '', status: rec.status, date: rec.attend_date,
       checkedAt: rec.checked_at, method: rec.method, confidence: rec.confidence,
-      onDelete: () => deleteRecord(rec, student),
+      onDelete: async () => {
+        const ok = await deleteRecord(rec, student);
+        if (ok && afterDelete) afterDelete();
+        return ok;
+      },
     });
   }
 
@@ -152,12 +156,14 @@ export async function mount(root) {
     const body = shots.length
       ? h('div', { class: 'photo-grid' }, ...shots.map((r) => {
         if (!photoOf(r)) loadPhotos().then(() => { /* 늦게 온 사진은 다시 열면 보인다 */ });
-        return h('button', { class: 'photo-cell', type: 'button', onclick: () => openPhoto(r, student) },
+        // 사진 창에서 기록을 지우면 모아 보기 창도 닫는다 (지운 사진이 남아 보이지 않게)
+        return h('button', { class: 'photo-cell', type: 'button', onclick: () => openPhoto(r, student, () => grid.close()) },
           photoOf(r) ? h('img', { src: photoOf(r), alt: '', loading: 'lazy' }) : h('span', { class: 'tiny muted', text: '불러오는 중' }),
           h('span', { class: 'tiny', text: `${shortDate(r.attend_date)} · ${r.status}` }));
       }))
       : h('div', { class: 'empty', text: '이 기간에는 저장된 사진이 없습니다.' });
-    openModal({ title: `${student?.name || ''} 출석 사진`, wide: true, body });
+    const grid = openModal({ title: `${student?.name || ''} 출석 사진`, wide: true, body });
+    return grid;
   }
 
   function render() {
