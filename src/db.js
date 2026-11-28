@@ -106,7 +106,8 @@ export const db = {
     };
     // upsert 는 넘긴 칸만 바뀐다 → 사진을 안 넘기면 예전 사진이 지워지지 않는다
     if (photoData) row.photo_data = photoData;
-    return unwrap(await supabase.from('attendance_records').upsert(row, { onConflict: 'student_id,attend_date' }).select().single());
+    // 사진 본문은 되돌려 받지 않는다(용량) — 필요한 has_photo 만
+    return unwrap(await supabase.from('attendance_records').upsert(row, { onConflict: 'student_id,attend_date' }).select(RECORD_FIELDS).single());
   },
   async unmark(studentId, date) {
     unwrap(await supabase.from('attendance_records').delete().eq('student_id', studentId).eq('attend_date', date));
