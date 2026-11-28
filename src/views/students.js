@@ -111,10 +111,11 @@ export async function mount(root) {
     const noInput = h('input', { class: 'input in-no', placeholder: '번호', inputmode: 'numeric' });
     const nameInput = h('input', { class: 'input in-name', placeholder: '이름' });
     const memoInput = h('input', { class: 'input in-memo', placeholder: '메모 (선택)' });
-    addForm = { no: noInput, name: nameInput, memo: memoInput };
+    const emailInput = h('input', { class: 'input in-email', placeholder: '학생 구글 이메일 (선택)', inputmode: 'email' });
+    addForm = { no: noInput, name: nameInput, memo: memoInput, email: emailInput };
     // 함수 안에서 만든 입력칸은 함수 밖(addStudent)에서 보이지 않으므로, 누를 때 넘겨 준다
-    const submit = () => addStudent(noInput, nameInput, memoInput);
-    for (const input of [noInput, nameInput, memoInput]) {
+    const submit = () => addStudent(noInput, nameInput, memoInput, emailInput);
+    for (const input of [noInput, nameInput, memoInput, emailInput]) {
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); }
       });
@@ -124,6 +125,7 @@ export async function mount(root) {
       h('div', { class: 'field' }, h('label', { text: '번호' }), noInput),
       h('div', { class: 'field' }, h('label', { text: '이름' }), nameInput),
       h('div', { class: 'field' }, h('label', { text: '메모' }), memoInput),
+      h('div', { class: 'field' }, h('label', { text: '이메일 (선택)' }), emailInput),
       addBtn);
 
     rightPanel.replaceChildren(
@@ -151,7 +153,9 @@ export async function mount(root) {
       const vecs = vectorsOf(s.face_descriptor);
       return h('tr', {},
         h('td', { class: 'num', text: s.student_no || '–' }),
-        h('td', {}, h('b', { text: s.name }), s.memo ? h('div', { class: 'tiny muted', text: s.memo }) : null),
+        h('td', {}, h('b', { text: s.name }),
+          s.email ? h('div', { class: 'tiny muted', text: s.email }) : null,
+          s.memo ? h('div', { class: 'tiny muted', text: s.memo }) : null),
         h('td', {},
           vecs.length
             ? h('span', { class: 'face-badge face-yes', text: `등록 ${vecs.length}각도` })
@@ -168,7 +172,7 @@ export async function mount(root) {
         h('tbody', {}, rows)));
   }
 
-  async function addStudent(noEl = addForm?.no, nameEl = addForm?.name, memoEl = addForm?.memo) {
+  async function addStudent(noEl = addForm?.no, nameEl = addForm?.name, memoEl = addForm?.memo, emailEl = addForm?.email) {
     const cls = currentClass();
     if (!cls) { toast('왼쪽에서 반을 먼저 골라 주세요.', 'warn'); return; }
     if (!nameEl || adding) return;
@@ -176,7 +180,7 @@ export async function mount(root) {
     if (!name) { toast('이름을 적어 주세요.', 'warn'); nameEl.focus(); return; }
     adding = true;
     try {
-      await db.addStudent({ classId: cls.id, studentNo: noEl?.value.trim() || '', name, memo: memoEl?.value.trim() || '' });
+      await db.addStudent({ classId: cls.id, studentNo: noEl?.value.trim() || '', name, memo: memoEl?.value.trim() || '', email: emailEl?.value.trim() || '' });
       await loadCounts();
       renderClasses();
       await renderRight();
@@ -193,10 +197,11 @@ export async function mount(root) {
     const name = h('input', { class: 'input', value: s.name });
     const no = h('input', { class: 'input', value: s.student_no || '' });
     const memo = h('input', { class: 'input', value: s.memo || '' });
+    const email = h('input', { class: 'input', value: s.email || '', inputmode: 'email', placeholder: '구글 로그인 셀프 출석에 씀 (선택)' });
     const save = h('button', { class: 'btn btn-primary', type: 'button', onclick: async () => {
       if (!name.value.trim()) { toast('이름을 적어 주세요.', 'warn'); return; }
       try {
-        await db.updateStudent(s.id, { name: name.value.trim(), student_no: no.value.trim() || null, memo: memo.value.trim() || null });
+        await db.updateStudent(s.id, { name: name.value.trim(), student_no: no.value.trim() || null, memo: memo.value.trim() || null, email: email.value.trim() || null });
         m.close();
         await renderRight();
         toast('저장했습니다.', 'ok');
@@ -208,6 +213,8 @@ export async function mount(root) {
         h('div', { class: 'field' }, h('label', { text: '이름' }), name),
         h('div', { class: 'field' }, h('label', { text: '번호' }), no),
         h('div', { class: 'field' }, h('label', { text: '메모' }), memo),
+        h('div', { class: 'field' }, h('label', { text: '이메일 (선택)' }), email),
+        h('p', { class: 'tiny muted', text: '이메일은 구글 로그인 셀프 출석에서 본인 확인에만 씁니다. 비워 두면 이름으로 직접 고른 뒤 위치만 확인합니다.' }),
       ],
       footer: [h('button', { class: 'btn', type: 'button', onclick: () => m.close() }, '취소'), save],
     });

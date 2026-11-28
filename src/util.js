@@ -76,6 +76,17 @@ export const STATUSES = ['출석', '지각', '결석', '조퇴', '공결'];
 export const STATUS_KEY = { 출석: 'present', 지각: 'late', 결석: 'absent', 조퇴: 'early', 공결: 'excused' };
 export const STATUS_SHORT = { 출석: '출', 지각: '지', 결석: '결', 조퇴: '조', 공결: '공' };
 
+/** 기록 방식을 사람이 읽는 말로 — '얼굴' / '수동' / '셀프 · 교실(35m)' */
+export function methodText(rec) {
+  if (!rec) return '';
+  if (rec.method === 'self') {
+    const place = rec.location_name || '자리';
+    return `셀프 · ${place}${rec.distance_m != null ? `(${rec.distance_m}m)` : ''}`;
+  }
+  if (rec.method === 'face') return '얼굴';
+  return '수동';
+}
+
 // ---------------- 토스트 ----------------
 export function toast(message, kind = 'ok', ms = 2600) {
   let box = document.getElementById('toasts');

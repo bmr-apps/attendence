@@ -2,7 +2,7 @@
 import { db } from '../db.js';
 import { state, currentClass, refreshClasses, rememberClass, go } from '../state.js';
 import { local } from '../store.js';
-import { h, isoDate, longDate, matchesName, STATUSES, STATUS_KEY, STATUS_SHORT, toast, errText } from '../util.js';
+import { h, isoDate, longDate, matchesName, methodText, STATUSES, STATUS_KEY, STATUS_SHORT, toast, errText } from '../util.js';
 import { ensureModels, detect, buildPool, match, startCamera, stopCamera, backendName } from '../face.js';
 import {
   BACKGROUNDS, CUSTOM_ID, backgroundById, loadImage, shrinkImageFile,
@@ -338,6 +338,7 @@ export async function mount(root) {
         openPhotoModal({
           photo, name: student.name, status: rec.status, date: rec.attend_date,
           checkedAt: rec.checked_at, method: rec.method, confidence: rec.confidence,
+          locationName: rec.location_name, distanceM: rec.distance_m,
           onDelete: () => deleteRecord(student),
         });
       },
@@ -369,7 +370,7 @@ export async function mount(root) {
       h('span', { class: 'row-name' },
         h('span', { class: 'row-name-t' },
           h('b', { text: student.name }),
-          h('small', { text: rec ? `${rec.status} · ${rec.method === 'face' ? '얼굴' : '수동'}${rec.confidence != null ? ` ${Math.round(rec.confidence * 100)}%` : ''}` : (student.face_descriptor ? '얼굴 등록됨' : '얼굴 미등록') })),
+          h('small', { text: rec ? `${rec.status} · ${methodText(rec)}${rec.confidence != null ? ` ${Math.round(rec.confidence * 100)}%` : ''}` : (student.face_descriptor ? '얼굴 등록됨' : '얼굴 미등록') })),
         photoButton(student, rec)),
       h('span', { class: `st ${key}`, text: rec ? rec.status : '미체크' }),
       quick);

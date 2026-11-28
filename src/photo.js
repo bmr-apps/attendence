@@ -1,5 +1,5 @@
 // 출석 사진 보기 — 썸네일을 누르면 큰 사진과 촬영 정보를 모달로 보여 준다
-import { h, downloadBlob, longDate } from './util.js';
+import { h, downloadBlob, longDate, methodText } from './util.js';
 import { openModal } from './modal.js';
 
 function dataUrlToBlob(dataUrl) {
@@ -24,7 +24,7 @@ function timeText(iso) {
  * photo: data URL, name: 학생 이름, status, date('YYYY-MM-DD'), checkedAt(ISO), method('face'|'manual'), confidence
  * onDelete: () => Promise<boolean> — 주면 [출석 기록 삭제] 버튼이 생긴다 (지우면 true 를 돌려주면 창을 닫는다)
  */
-export function openPhotoModal({ photo, name = '', status = '', date = '', checkedAt = '', method = '', confidence = null, onDelete = null }) {
+export function openPhotoModal({ photo, name = '', status = '', date = '', checkedAt = '', method = '', confidence = null, locationName = null, distanceM = null, onDelete = null }) {
   if (!photo) return null;
   const file = `출석사진_${name || '학생'}_${date || ''}.jpg`;
   const download = () => {
@@ -39,7 +39,7 @@ export function openPhotoModal({ photo, name = '', status = '', date = '', check
     h('dt', { text: '상태' }), h('dd', { text: status || '-' }),
     h('dt', { text: '날짜' }), h('dd', { text: date ? longDate(date) : '-' }),
     h('dt', { text: '촬영 시각' }), h('dd', { text: timeText(checkedAt) }),
-    h('dt', { text: '기록 방식' }), h('dd', { text: `${method === 'face' ? '얼굴 인식' : '수동'}${confidence != null ? ` · 일치 ${Math.round(confidence * 100)}%` : ''}` }));
+    h('dt', { text: '기록 방식' }), h('dd', { text: `${methodText({ method, location_name: locationName, distance_m: distanceM })}${confidence != null ? ` · 일치 ${Math.round(confidence * 100)}%` : ''}` }));
 
   let modal = null;
   let armed = false;

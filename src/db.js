@@ -7,7 +7,7 @@ const unwrap = ({ data, error }) => {
 };
 
 // 목록 조회에 쓰는 칸 (사진 본문 photo_data 는 무거워서 records() 기본 조회에서 뺴다)
-const RECORD_FIELDS = 'id, class_id, student_id, attend_date, status, method, confidence, checked_at, note, has_photo';
+const RECORD_FIELDS = 'id, class_id, student_id, attend_date, status, method, confidence, checked_at, note, has_photo, location_name, lat, lng, distance_m';
 
 export const db = {
   // ---------------- 교사 명부 ----------------
@@ -58,13 +58,13 @@ export const db = {
 
   // ---------------- 학생 ----------------
   async students(classId = null) {
-    let q = supabase.from('students').select('id, class_id, student_no, name, face_descriptor, memo, created_at');
+    let q = supabase.from('students').select('id, class_id, student_no, name, email, face_descriptor, memo, created_at');
     if (classId !== null && classId !== undefined) q = q.eq('class_id', classId);
     return unwrap(await q.order('student_no', { nullsFirst: false }).order('id'));
   },
-  async addStudent({ classId, studentNo, name, memo }) {
+  async addStudent({ classId, studentNo, name, email, memo }) {
     return unwrap(await supabase.from('students')
-      .insert({ class_id: classId, student_no: studentNo || null, name, memo: memo || null })
+      .insert({ class_id: classId, student_no: studentNo || null, name, email: email || null, memo: memo || null })
       .select().single());
   },
   async addStudents(rows) {
@@ -125,5 +125,58 @@ export const db = {
     const rows = unwrap(await supabase.from('attendance_records').delete().eq('id', id).select('id'));
     if (!rows || !rows.length) throw new Error('기록을 지우지 못했습니다. 교사 권한과 연결 상태를 확인해 주세요.');
     return rows.length;
+  },
+
+  // ---------------- 셀프 출석 설정·허용 장소 (교사) ----------------
+  async selfSettings() {
+    const rows = unwrap(await supabase.from('self_settings')
+      .select('id, enabled, allow_link_face, allow_google_gps, updated_at').eq('id', 1).limit(1));
+    return rows?.[0] ?? { id: 1, enabled: true, allow_link_face: true, allow_google_gps: true };
+  },
+  async saveSelfSettings(patch) {
+    return unwrap(await supabase.from('self_settings')
+      .update({ ...patch, updated_at: new Date().toISOString() }).eq('id', 1)
+      .select('id, enabled, allow_link_face, allow_google_gps, updated_at').single());
+  },
+  async locations({ activeOnly = false } = {}) {
+    let q = supabase.from('locations').select('id, name, lat, lng, radius_m, active, created_at');
+    if (activeOnly) q = q.eq('active', true);
+    return unwrap(await q.order('created_at'));
+  },
+  async addLocation({ name, lat, lng, radiusM }) {
+    return unwrap(await supabase.from('locations')
+      .insert({ name, lat, lng, radius_m: radiusM })
+      .select('id, name, lat, lng, radius_m, active, created_at').single());
+  },
+  async updateLocation(id, patch) {
+    return unwrap(await supabase.from('locations').update(patch).eq('id', id)
+      .select('id, name, lat, lng, radius_m, active, created_at').single());
+  },
+  async deleteLocation(id) {
+    const rows = unwrap(await supabase.from('locations').delete().eq('id', id).select('id'));
+    if (!rows || !rows.length) throw new Error('장소를 지우지 못했습니다. 교사 권한과 연결 상태를 확인해 주세요.');
+    return rows.length;
+  },
+
+  // ---------------- 셀프 출석 (학생 · 로그인 없이도 호출) ----------------
+  /** 셀프 출석이 켜져 있는지, 어떤 방식·장소·반이 있는지 */
+  async selfContext() {
+    return unwrap(await supabase.rpc('get_self_context'));
+  },
+  /** 반 학생 이름·번호·얼굴 등록 여부 (특징 벡터는 서버가 주지 않는다) */
+  async selfStudents(classId) {
+    return unwrap(await supabase.rpc('get_self_students', { p_class_id: classId }));
+  },
+  /** 위치 반경 + 얼굴/구글 확인을 서버에서 통과하면 출석 기록 */
+  async selfCheckIn({ classId, studentId, lat, lng, descriptor = null, photoData = null, mode = 'face' }) {
+    return unwrap(await supabase.rpc('self_check_in', {
+      p_class_id: classId,
+      p_student_id: studentId,
+      p_lat: lat,
+      p_lng: lng,
+      p_descriptor: descriptor,
+      p_photo_data: photoData,
+      p_mode: mode,
+    }));
   },
 };

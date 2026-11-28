@@ -6,6 +6,7 @@ import { supabase } from './supabase.js';
 import { loginWithGoogle, logout, onUserChange } from './auth.js';
 import { db } from './db.js';
 import { state, refreshClasses, restoreClass } from './state.js';
+import { local } from './store.js';
 import { h, $, errText, toast } from './util.js';
 
 const VIEWS = {
@@ -20,10 +21,40 @@ let routeSeq = 0;
 const bootEl = $('#boot');
 const gateEl = $('#gate');
 const appEl = $('#app');
+const selfEl = $('#self');
 const viewEl = $('#view');
 
 function show(el, on = true) { el.hidden = !on; }
 function hideBoot() { bootEl?.remove(); }
+
+// ---------------- 셀프 출석(#self) — 교사 로그인 화면을 거치지 않는다 ----------------
+let selfOpen = false;
+let selfMount = null;
+
+function wantsSelf() {
+  if (/^#self/.test(location.hash)) return true;
+  try { return new URLSearchParams(location.search).get('self') === '1'; } catch { return false; }
+}
+
+async function openSelf() {
+  selfOpen = true;
+  show(gateEl, false);
+  show(appEl, false);
+  selfEl.hidden = false;
+  try { selfMount?.destroy?.(); } catch { /* 화면 정리 실패는 무시 */ }
+  try {
+    const mod = await import('./views/self.js');
+    selfMount = await mod.mount(selfEl);
+    document.title = '셀프 출석 · 별무리 출석';
+  } catch (e) {
+    console.error(e);
+    selfEl.replaceChildren(h('div', { class: 'self-page' }, h('div', { class: 'empty', text: errText(e) })));
+  }
+  // 구글 로그인에서 돌아온 ?code=·#access_token 은 이미 처리됐다 → 주소를 #self 로 정리
+  try {
+    if (location.hash !== '#self' || location.search) history.replaceState(null, '', './#self');
+  } catch { /* 주소 정리는 실패해도 화면에 지장 없음 */ }
+}
 
 // ---------------- 로그인 화면 ----------------
 $('#btn-google').addEventListener('click', async () => {
@@ -113,6 +144,8 @@ for (const tab of document.querySelectorAll('#tabs .tab')) {
 }
 
 window.addEventListener('hashchange', () => {
+  // 셀프 출석 화면은 교사 화면과 따로 움직인다. 드나들 때는 새로 연다.
+  if (wantsSelf() || selfOpen) { location.reload(); return; }
   if (!state.teacher) return;
   const next = location.hash.replace('#', '');
   if (VIEWS[next]) renderView(next);
@@ -152,6 +185,7 @@ async function renderView(view) {
 }
 
 async function route(user) {
+  if (selfOpen) return; // 셀프 출석 화면이 열려 있으면 교사 화면으로 돌아가지 않는다
   const seq = ++routeSeq;
   state.user = user || null;
   if (!user) {
@@ -193,9 +227,19 @@ async function route(user) {
 
 async function start() {
   applyAppInfo(' · BMR APPS');
+  // 세션이 아주 없을 때도 화면이 멈추지 않게 (여기서 OAuth 로 돌아온 주소의 토큰도 정리된다)
+  const { data } = await supabase.auth.getSession().catch(() => ({ data: null }));
+
+  // 셀프 출석으로 돌아왔는지: 주소의 #self 또는 구글 로그인 때 남긴 표시
+  const backToSelf = local.get('selfRedirect', false) === true;
+  if (backToSelf) local.remove('selfRedirect');
+  if (backToSelf || wantsSelf()) {
+    hideBoot();
+    await openSelf();
+    return;
+  }
+
   onUserChange((user) => { route(user); });
-  // 세션이 아주 없을 때도 화면이 멈추지 않게
-  const { data } = await supabase.auth.getSession();
   if (!data?.session) {
     hideBoot();
     showGate();

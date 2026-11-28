@@ -1,7 +1,7 @@
 // 출석부 — 기간·반별 현황, 학생별 요약, 날짜별 명단, CSV 내려받기
 import { db } from '../db.js';
 import { state, currentClass, refreshClasses, rememberClass } from '../state.js';
-import { h, isoDate, monthStart, parseISO, longDate, shortDate, STATUSES, STATUS_KEY, STATUS_SHORT, toast, errText, downloadCSV, matchesName } from '../util.js';
+import { h, isoDate, monthStart, parseISO, longDate, shortDate, STATUSES, STATUS_KEY, STATUS_SHORT, toast, errText, downloadCSV, matchesName, methodText } from '../util.js';
 import { openPhotoModal } from '../photo.js';
 import { openModal } from '../modal.js';
 
@@ -115,6 +115,7 @@ export async function mount(root) {
     openPhotoModal({
       photo, name: student?.name || '', status: rec.status, date: rec.attend_date,
       checkedAt: rec.checked_at, method: rec.method, confidence: rec.confidence,
+      locationName: rec.location_name, distanceM: rec.distance_m,
       onDelete: async () => {
         const ok = await deleteRecord(rec, student);
         if (ok && afterDelete) afterDelete();
@@ -272,7 +273,7 @@ export async function mount(root) {
               h('span', { class: 'day-list' }, ...list.filter((r) => r.status === s).map((r) => {
                 const st = nameOf.get(r.student_id);
                 return h('span', { class: 'day-chip' },
-                  h('span', { text: `${st?.name || '?'}${r.method === 'face' ? ' ⚡' : ''}` }),
+                  h('span', { text: `${st?.name || '?'}${r.method === 'face' ? ' ⚡' : r.method === 'self' ? ' 📍' : ''}` }),
                   photoThumb(r, st),
                   h('button', {
                     class: 'day-del', type: 'button',
@@ -282,7 +283,7 @@ export async function mount(root) {
                   }, '✕'));
               }))))));
       }),
-      h('p', { class: 'tiny muted', text: '⚡ = 얼굴 인식 기록 · 📷 를 누르면 출석 인정 순간 사진을 봅니다. ✕ 를 누르면 그 기록을 지웁니다(지우면 되돌릴 수 없습니다).' }),
+      h('p', { class: 'tiny muted', text: '⚡ = 얼굴 인식 · 📍 = 셀프 출석(위치) · 📷 를 누르면 출석 인정 순간 사진을 봅니다. ✕ 를 누르면 그 기록을 지웁니다(지우면 되돌릴 수 없습니다).' }),
     );
   }
 
@@ -302,7 +303,7 @@ export async function mount(root) {
       .map((r) => {
         const s = nameOf.get(r.student_id);
         return [r.attend_date, classOf.get(r.class_id)?.name || '', s?.student_no || '', s?.name || '', r.status,
-          r.method === 'face' ? '얼굴' : '수동', r.confidence != null ? Math.round(r.confidence * 100) : '',
+          methodText(r), r.confidence != null ? Math.round(r.confidence * 100) : '',
           new Date(r.checked_at).toLocaleString('ko-KR'), r.has_photo ? '있음' : ''];
       });
     downloadCSV(`별무리_출석기록_${from}_${to}.csv`, [head, ...data]);

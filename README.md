@@ -8,6 +8,7 @@
 - **명단 관리** — 반 생성, 학생 개별 추가, 엑셀·텍스트 일괄 붙여넣기, 명단 CSV.
 - **출석 체크** — 실시간 얼굴 인식과 이름/초성 검색 + 원터치 상태 변경(출석·지각·결석·조퇴·공결)을 한 화면에. 체크된 학생 옆의 **✕(기록 지우기)** 또는 같은 상태 버튼을 한 번 더 눌러 그날 기록을 지울 수 있고, 사진 창·출석부(날짜별 명단)에서도 바로 지울 수 있습니다. 지운 기록은 카메라 앞에 그대로 서 있어도 바로 되살아나지 않고, 얼굴이 화면에서 한 번 벗어났다가 다시 들어오면 곧바로 다시 인식됩니다.
 - **출석부** — 기간·반별 학생 요약, 날짜별 명단, 출석률, CSV(엑셀에서 바로 열림).
+- **셀프 출석(학생용)** — 교사가 설정에서 GPS 허용 장소(위도·경도·반경)를 등록하고 셀프 출석을 켜면, 학생이 `https://apps.bmrschool.net/attendence/#self`(또는 설정의 QR 코드)로 들어와 스스로 출석을 남깁니다. 방식은 ① 링크/QR + GPS + 얼굴 인식 ② 구글 로그인 + GPS 두 가지이며, 교사가 각각 켜고 끕니다. 위치 반경·얼굴 일치(거리 0.55 이하)·계정 일치 판정은 모두 서버 함수(`self_check_in`)가 하고, 통과한 기록은 `method = 'self'` · 장소 이름 · 거리(m)와 함께 출석부에 `셀프 · 장소(35m)`로 표시됩니다. 익명에게는 학생 **이름·번호·얼굴 등록 여부**만 주고 얼굴 특징 벡터는 절대 주지 않습니다.
 - **접근 제어** — `attendence.teachers`(교사 명부)에 있는 계정만 조회·기록할 수 있습니다(RLS). 교사 권한은 첫 교사가 등록한 뒤 기존 교사가 승인합니다.
 
 > 파비콘은 허브 카드 꾸미기에서 정한 아이콘이 자동으로 쓰입니다.
@@ -19,12 +20,22 @@
 | 표 | 내용 |
 |---|---|
 | `attendence.classes` | 반/그룹 (id, name, description, created_by, created_at) |
-| `attendence.students` | 학생 (id, class_id, student_no, name, face_descriptor jsonb, memo, created_at) |
-| `attendence.attendance_records` | 출석 (class_id, student_id, attend_date, status, method, confidence, checked_at, note, photo_data text, has_photo boolean generated, unique(student_id, attend_date)) |
+| `attendence.students` | 학생 (id, class_id, student_no, name, email text 선택 — 구글 로그인 셀프 출석 매칭, face_descriptor jsonb, memo, created_at) |
+| `attendence.attendance_records` | 출석 (class_id, student_id, attend_date, status, method `face`·`manual`·`self`, confidence, checked_at, note, photo_data text, has_photo boolean generated, location_name·lat·lng·distance_m(셀프 출석), unique(student_id, attend_date)) |
+| `attendence.locations` | 셀프 출석 허용 장소 (id uuid, name, lat, lng, radius_m 기본 100, active, created_at) — 교사만 CRUD |
+| `attendence.self_settings` | 셀프 출석 설정 한 행(id=1): enabled, allow_link_face, allow_google_gps, updated_at — 교사만 조회·수정 |
 | `attendence.teachers` | 교사 명부 (user_id, email, name, role) — 모든 정책의 기준 |
 | `attendence.teacher_requests` | 교사 권한 요청 (기존 교사가 승인) |
 
 `face_descriptor` 는 `{"v":1,"vectors":[[…128…], …]}` 모양입니다(각도별 특징 벡터). 정책은 `bmr.uid()` 와 `attendence.is_teacher()` 를 씁니다.
+
+셀프 출석용 서버 함수(SECURITY DEFINER, `anon` 실행 허용):
+
+| 함수 | 하는 일 |
+|---|---|
+| `get_self_context()` | 셀프 출석이 꺼져 있으면 `{enabled:false}`, 켜져 있으면 방식 2가지·활성 장소·반 목록 |
+| `get_self_students(class_id)` | 반 학생 이름·번호·`has_face`·`is_me` 만 (얼굴 벡터 제외) |
+| `self_check_in(class_id, student_id, lat, lng, descriptor, photo_data, mode)` | 가장 가까운 허용 장소의 반경 안인지 + 얼굴(거리 ≤0.55) 또는 구글 계정 일치를 확인하고 `method='self'`로 출석 upsert. 실패는 한국어 예외 메시지 |
 
 ## 한눈에 보기
 
