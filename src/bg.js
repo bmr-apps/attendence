@@ -204,6 +204,18 @@ export class Compositor {
   setMask(mask) {
     if (!mask || !mask.w || !mask.h) return;
     const { w, h, data } = mask;
+    if (!data.length) return;
+    // 테두리는 거의 항상 배경이다 — 확률이 뒤집혀 오는 기기에서도 사람을 제대로 남긴다
+    const invert = borderMean(data, w, h) > 0.55;
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) sum += data[i];
+    const mean = sum / data.length;
+    // 모델이 '화면 거의 전부가 사람'이라고 하면 분리가 잘못된 것 (카메라 화면에는 늘 배경이 있다).
+    // 이 마스크를 쓰면 배경 이미지가 화면을 통째로 덮어 '배경이 파랗다'로 보인다 → 버린다
+    if (mean > 0.92) return;
+    const person = invert ? 1 - mean : mean;
+    // 갑자기 '아무도 없음'으로 오면 직전 마스크를 유지한다 (사람이 깜빡 사라져 보이지 않게)
+    if (person < 0.005 && this.maskImage) return;
     if (!this.maskImage || this.maskImage.width !== w || this.maskImage.height !== h) {
       this.maskImage = new ImageData(w, h);
       this.maskCanvas.width = w;
@@ -211,8 +223,6 @@ export class Compositor {
       const px = this.maskImage.data;
       for (let i = 0; i < px.length; i += 4) { px[i] = 255; px[i + 1] = 255; px[i + 2] = 255; px[i + 3] = 0; }
     }
-    // 테두리는 거의 항상 배경이다 — 확률이 뒤집혀 오는 기기에서도 사람을 제대로 남긴다
-    const invert = borderMean(data, w, h) > 0.55;
     const px = this.maskImage.data;
     for (let i = 0, p = 3; i < data.length; i++, p += 4) {
       const v = invert ? 1 - data[i] : data[i];
@@ -226,6 +236,15 @@ export class Compositor {
   clearMask() {
     this.maskImage = null;
     this.lastMaskAt = 0;
+  }
+
+  /** 화면 비우기 — 실제 배경으로 돌아갈 때 남은 합성 프레임이 비치지 않게 */
+  clear() {
+    try {
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.clearRect(0, 0, this.out.width, this.out.height);
+    } catch { /* 무시 */ }
+    this.clearMask();
   }
 
   resize() {
@@ -266,7 +285,15 @@ export class Compositor {
     const dx = (w - dw) / 2;
     const dy = (h - dh) / 2;
 
-    // 1) 배경
+    // 1) 마스크가 아직 없으면(첫 1초, 또는 이 기기에서 사람 분리가 안 되는 경우)
+    //    배경만 덩그러니 보이지 않게 실제 영상을 그대로 보여 준다.
+    //    → 파란 하늘 같은 배경색만 화면을 덮어 '배경이 파랗다'로 보이던 문제를 막는다
+    if (!this.maskImage) {
+      drawMirrored(ctx, video, dx, dy, dw, dh);
+      return true;
+    }
+
+    // 2) 배경
     if (this.mode === 'image' && this.bgImage) {
       const img = this.bgImage;
       const is = Math.max(w / img.width, h / img.height);
@@ -280,15 +307,12 @@ export class Compositor {
       sc.imageSmoothingEnabled = true;
       drawMirrored(sc, video, 0, 0, this.blurSmall.width, this.blurSmall.height);
       ctx.drawImage(this.blurSmall, 0, 0, w, h);
-    } else if (!this.maskImage) {
-      // 마스크가 아직 없을 때(첫 1초): 화면이 비지 않게 실제 영상을 그대로 보여 준다
-      drawMirrored(ctx, video, dx, dy, dw, dh);
     } else {
       ctx.fillStyle = '#111';
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 2) 사람만 오려내기
+    // 3) 사람만 오려내기
     if (this.maskImage) {
       const pctx = this.personCtx;
       pctx.setTransform(1, 0, 0, 1, 0, 0);

@@ -109,7 +109,21 @@ export const db = {
     // 사진 본문은 되돌려 받지 않는다(용량) — 필요한 has_photo 만
     return unwrap(await supabase.from('attendance_records').upsert(row, { onConflict: 'student_id,attend_date' }).select(RECORD_FIELDS).single());
   },
+  /**
+   * 출석 기록 지우기. 지워진 행을 되돌려 받아 '정말 지워졌는지' 확인한다.
+   * (PostgREST 는 RLS 로 막힌 DELETE 도 204 로 조용히 돌려주기 때문에,
+   *  이 확인이 없으면 화면만 '지웠습니다'가 되고 DB 에는 그대로 남는다)
+   */
   async unmark(studentId, date) {
-    unwrap(await supabase.from('attendance_records').delete().eq('student_id', studentId).eq('attend_date', date));
+    const rows = unwrap(await supabase.from('attendance_records').delete()
+      .eq('student_id', studentId).eq('attend_date', date).select('id'));
+    if (!rows || !rows.length) throw new Error('기록을 지우지 못했습니다. 교사 권한과 연결 상태를 확인해 주세요.');
+    return rows.length;
+  },
+  /** 기록 번호(id)로 지우기 (출석부·사진 창에서) */
+  async removeRecord(id) {
+    const rows = unwrap(await supabase.from('attendance_records').delete().eq('id', id).select('id'));
+    if (!rows || !rows.length) throw new Error('기록을 지우지 못했습니다. 교사 권한과 연결 상태를 확인해 주세요.');
+    return rows.length;
   },
 };

@@ -20,8 +20,11 @@ function timeText(iso) {
   return d.toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-/** photo: data URL, name: 학생 이름, status, date('YYYY-MM-DD'), checkedAt(ISO), method('face'|'manual'), confidence */
-export function openPhotoModal({ photo, name = '', status = '', date = '', checkedAt = '', method = '', confidence = null }) {
+/**
+ * photo: data URL, name: 학생 이름, status, date('YYYY-MM-DD'), checkedAt(ISO), method('face'|'manual'), confidence
+ * onDelete: () => Promise<boolean> — 주면 [출석 기록 삭제] 버튼이 생긴다 (지우면 true 를 돌려주면 창을 닫는다)
+ */
+export function openPhotoModal({ photo, name = '', status = '', date = '', checkedAt = '', method = '', confidence = null, onDelete = null }) {
   if (!photo) return null;
   const file = `출석사진_${name || '학생'}_${date || ''}.jpg`;
   const download = () => {
@@ -37,11 +40,42 @@ export function openPhotoModal({ photo, name = '', status = '', date = '', check
     h('dt', { text: '날짜' }), h('dd', { text: date ? longDate(date) : '-' }),
     h('dt', { text: '촬영 시각' }), h('dd', { text: timeText(checkedAt) }),
     h('dt', { text: '기록 방식' }), h('dd', { text: `${method === 'face' ? '얼굴 인식' : '수동'}${confidence != null ? ` · 일치 ${Math.round(confidence * 100)}%` : ''}` }));
-  const modal = openModal({
+
+  let modal = null;
+  let armed = false;
+  const deleteBtn = onDelete
+    ? h('button', {
+      class: 'btn btn-sm btn-red', type: 'button',
+      onclick: async () => {
+        // 한 번 더 눌러 확인 — 실수로 지우지 않게
+        if (!armed) {
+          armed = true;
+          deleteBtn.textContent = '정말 삭제할까요?';
+          deleteBtn.classList.add('armed');
+          return;
+        }
+        deleteBtn.disabled = true;
+        const ok = await onDelete();
+        if (ok === false) {
+          armed = false;
+          deleteBtn.disabled = false;
+          deleteBtn.textContent = '출석 기록 삭제';
+          deleteBtn.classList.remove('armed');
+          return;
+        }
+        modal?.close();
+      },
+    }, '출석 기록 삭제')
+    : null;
+
+  const notes = [h('p', { class: 'tiny muted', text: '사진은 출석 인정 순간에 찍혀 교사만 볼 수 있는 앱 DB(attendence)에 저장됩니다. 학생·학부모 안내 뒤 사용해 주세요.' })];
+  if (onDelete) notes.push(h('p', { class: 'tiny muted', text: '[출석 기록 삭제]를 누르면 이 사진과 출석 기록이 함께 지워집니다. 지운 뒤에는 되돌릴 수 없습니다.' }));
+
+  modal = openModal({
     title: '출석 사진',
     wide: true,
-    body: [box, meta, h('p', { class: 'tiny muted', text: '사진은 출석 인정 순간에 찍혀 교사만 볼 수 있는 앱 DB(attendence)에 저장됩니다. 학생·학부모 안내 뒤 사용해 주세요.' })],
-    footer: [h('button', { class: 'btn btn-sm btn-green', type: 'button', onclick: download }, '이미지 내려받기'), h('button', { class: 'btn btn-sm', type: 'button', onclick: () => modal.close() }, '닫기')].filter(Boolean),
+    body: [box, meta, ...notes],
+    footer: [deleteBtn, h('button', { class: 'btn btn-sm btn-green', type: 'button', onclick: download }, '이미지 내려받기'), h('button', { class: 'btn btn-sm', type: 'button', onclick: () => modal.close() }, '닫기')].filter(Boolean),
   });
   return modal;
 }

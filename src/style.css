@@ -163,6 +163,8 @@ button { font: inherit; color: inherit; }
 .cam-stage video { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); background: #111; }
 .cam-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .cam-stage .cam-compo { z-index: 1; }
+/* 실제 배경에서는 합성 캔버스를 확실히 감춘다 (사파리 등에서 hidden 이 캔버스에 안 먹는 경우 대비) */
+.cam-stage .cam-compo[hidden], .cam-stage .cam-compo.is-off { display: none !important; visibility: hidden; }
 .cam-stage .cam-overlay { z-index: 2; }
 .cam-empty { z-index: 3; position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 20px; color: #fff; background: #1b1b1b; }
 .cam-empty svg { width: 54px; height: 54px; }
@@ -217,7 +219,11 @@ button { font: inherit; color: inherit; }
 .rec-thumb.pending { border-style: dashed; font-size: 12px; }
 .photo-cell { width: 56px; }
 .day-list { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-.day-chip { display: inline-flex; align-items: center; gap: 4px; }
+.day-chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.day-chip > span { white-space: nowrap; }
+.day-chip .rec-thumb { flex: none; }
+.day-del { border: 1px solid var(--ink); background: #fff; color: var(--red); font-size: 10px; font-weight: 900; line-height: 1; padding: 2px 4px; cursor: pointer; }
+.day-del:hover { background: var(--red-soft); }
 .rec-thumb.day { width: 30px; height: 22px; }
 .photo-view { border: var(--line); background: #111; }
 .photo-full { display: block; width: 100%; height: auto; }
@@ -266,6 +272,10 @@ button { font: inherit; color: inherit; }
 .qbtn.on.absent { background: var(--red); }
 .qbtn.on.early { background: var(--blue); }
 .qbtn.on.excused { background: var(--purple); color: #fff; }
+/* 체크된 행의 '기록 지우기' — 상태 버튼 옆에 붙는 작은 ✕ */
+.qdel { width: 26px; color: var(--red); font-size: 13px; border-color: var(--red); }
+.qdel:hover { background: var(--red); color: #fff; }
+.btn.armed { background: var(--red); color: #fff; }
 .empty { border: 2px dashed #c9c4b4; background: #fff; padding: 22px 16px; text-align: center; font-size: 13.5px; color: var(--muted); }
 
 /* ---------------- 명단 관리 ---------------- */
@@ -429,5 +439,6 @@ td.actions .btn { margin-right: 4px; }
   .row-item .st { justify-self: end; }
   .row-item .quick { justify-self: stretch; }
   .qbtn { flex: 1; width: auto; height: 30px; }
+  .qdel { flex: 0 0 34px; }
   .row-name small { font-size: 10px; }
 }

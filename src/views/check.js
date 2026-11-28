@@ -47,6 +47,9 @@ export async function mount(root) {
   if (!Number.isFinite(threshold) || threshold < 0.3 || threshold > 0.65) threshold = 0.5;
   const cooldown = new Map();
   const streak = new Map();
+  // 방금 기록을 지운 학생 — 얼굴이 화면에서 벗어났다가 다시 들어와야 새로 기록한다
+  // (카메라 앞에 그대로 서 있는데 즉시 다시 찍히면 '삭제가 안 되는 것'처럼 보인다)
+  const cleared = new Set();
   const logs = [];
   let destroyed = false;
 
@@ -89,7 +92,14 @@ export async function mount(root) {
 
   // ---------------- 배경 선택 바 ----------------
   const compositor = new Compositor(compo);
-  compo.hidden = true;
+  setCompoVisible(false);
+
+  /** 합성 캔버스 표시/숨김 — hidden 속성과 클래스를 함께 쓴다
+   *  (사파리 등에서 [hidden] 이 캔버스에 안 먹는 경우가 있어 실제 배경에서 파란 화면이 비치는 일이 없게) */
+  function setCompoVisible(on) {
+    compo.hidden = !on;
+    compo.classList.toggle('is-off', !on);
+  }
 
   const bgChips = h('div', { class: 'bg-chips', role: 'group', 'aria-label': '카메라 배경' });
   const fileInput = h('input', {
@@ -328,6 +338,7 @@ export async function mount(root) {
         openPhotoModal({
           photo, name: student.name, status: rec.status, date: rec.attend_date,
           checkedAt: rec.checked_at, method: rec.method, confidence: rec.confidence,
+          onDelete: () => deleteRecord(student),
         });
       },
     },
@@ -345,6 +356,14 @@ export async function mount(root) {
         type: 'button', title: st, 'aria-label': `${student.name} ${st}`, dataset: { st },
         onclick: (e) => { e.stopPropagation(); toggleStatus(student, st); },
       }, STATUS_SHORT[st])));
+    // 체크된 행에는 눈에 띄는 '기록 지우기' 버튼을 함께 둔다 (상태 버튼을 한 번 더 누르는 방법도 그대로)
+    if (rec) {
+      quick.append(h('button', {
+        class: 'qbtn qdel', type: 'button',
+        title: `${student.name} 기록 지우기`, 'aria-label': `${student.name} 출석 기록 지우기`,
+        onclick: (e) => { e.stopPropagation(); deleteRecord(student); },
+      }, '✕'));
+    }
     const row = h('li', { class: `row-item${rec ? ' done' : ''}`, dataset: { id: String(student.id) } },
       h('span', { class: 'row-num', text: student.student_no || '·' }),
       h('span', { class: 'row-name' },
@@ -365,22 +384,42 @@ export async function mount(root) {
     el.classList.add('flash');
   }
 
+  /** 기록 지우기 — 쿨다운·연속 인식 횟수도 같이 지운다. 지운 뒤 카메라 앞에서 얼굴이 한 번 벗어나면 바로 다시 인식된다. */
+  async function deleteRecord(student) {
+    try {
+      await db.unmark(student.id, date);
+      const rec = recMap.get(student.id);
+      if (rec?.id) photoMap.delete(rec.id);
+      recMap.delete(student.id);
+      cooldown.delete(student.id);
+      streak.delete(student.id);
+      cleared.add(student.id);
+      renderAll();
+      flash(student.id);
+      toast(`${student.name} · 기록을 지웠습니다.`, 'warn');
+      return true;
+    } catch (e) {
+      toast(errText(e), 'err');
+      // 지우지 못했으면 화면을 실제 DB 상태로 되돌린다
+      loadRecords();
+      return false;
+    }
+  }
+
   async function toggleStatus(student, status) {
     const existing = recMap.get(student.id);
+    // 체크된 상태를 한 번 더 누르면 기록 지우기 (기존 방식 유지)
+    if (existing && existing.status === status) {
+      await deleteRecord(student);
+      return;
+    }
     try {
-      if (existing && existing.status === status) {
-        await db.unmark(student.id, date);
-        if (existing.id) photoMap.delete(existing.id);
-        recMap.delete(student.id);
-        toast(`${student.name} · 기록을 지웠습니다.`, 'warn');
-      } else {
-        // 손으로 바꿀 때는 photo_data 를 넘기지 않는다 → 찍혀 있던 사진은 그대로 남는다
-        const rec = await db.mark({
-          classId: student.class_id, studentId: student.id, date, status, method: 'manual',
-        });
-        recMap.set(student.id, rec);
-        toast(`${student.name} · ${status}`, status === '결석' ? 'warn' : 'ok');
-      }
+      // 손으로 바꿀 때는 photo_data 를 넘기지 않는다 → 찍혀 있던 사진은 그대로 남는다
+      const rec = await db.mark({
+        classId: student.class_id, studentId: student.id, date, status, method: 'manual',
+      });
+      recMap.set(student.id, rec);
+      toast(`${student.name} · ${status}`, status === '결석' ? 'warn' : 'ok');
       renderAll();
       flash(student.id);
     } catch (e) {
@@ -446,7 +485,7 @@ export async function mount(root) {
     camEmpty.hidden = false;
     camStartBtn.disabled = false;
     camStopBtn.disabled = true;
-    compo.hidden = true;
+    setCompoVisible(false);
     setCamState('대기');
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -492,7 +531,7 @@ export async function mount(root) {
       local.set('bg', 'real');
       compositor.setBackground('real');
       stopPaint();
-      compo.hidden = true;
+      setCompoVisible(false);
       renderBgChips();
       updateBgNote();
       toast('배경 합성을 준비하지 못해 실제 배경으로 진행합니다. 출석 체크는 그대로 쓸 수 있습니다.', 'warn', 4200);
@@ -503,9 +542,12 @@ export async function mount(root) {
   async function applyBackground(fromStart = false) {
     const def = backgroundById(bgMode);
     if (def.kind === 'real') {
+      // 실제 배경: 합성 화면을 끄고 원본 카메라 영상만 보여 준다
       compositor.setBackground('real');
+      compositor.clearMask();
       stopPaint();
-      compo.hidden = true;
+      compositor.clear();
+      setCompoVisible(false);
       updateBgNote();
       return;
     }
@@ -529,7 +571,7 @@ export async function mount(root) {
       }
     }
     if (running) {
-      compo.hidden = false;
+      setCompoVisible(true);
       startPaint();
       if (!fromStart) toast(`배경 · ${def.label}`, 'ok');
     }
@@ -566,7 +608,7 @@ export async function mount(root) {
   function clearCustomBackground() {
     customBg = null;
     local.remove('bgImage');
-    if (bgMode === CUSTOM_ID) { bgMode = 'real'; local.set('bg', 'real'); compositor.setBackground('real'); stopPaint(); compo.hidden = true; }
+    if (bgMode === CUSTOM_ID) { bgMode = 'real'; local.set('bg', 'real'); compositor.setBackground('real'); stopPaint(); compositor.clear(); setCompoVisible(false); }
     renderBgChips();
     updateBgNote();
     toast('내 배경 이미지를 지웠습니다.', 'warn');
@@ -632,6 +674,10 @@ export async function mount(root) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, Math.round(rect.width));
     const hgt = Math.max(1, Math.round(rect.height));
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    // 영상·화면 크기를 모를 때(0)는 그리지 않는다 — 엉뚱한 좌표로 화면 전체를 덮는 박스가 생기지 않게
+    if (!vw || !vh || !rect.width || !rect.height) return;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(hgt * dpr)) {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(hgt * dpr);
@@ -639,31 +685,41 @@ export async function mount(root) {
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, hgt);
-    const vw = video.videoWidth || 1;
-    const vh = video.videoHeight || 1;
     const scale = Math.max(w / vw, hgt / vh); // object-fit: cover
     const offX = (w - vw * scale) / 2;
     const offY = (hgt - vh * scale) / 2;
+    ctx.font = '700 12.5px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
     for (const { det, match: m, state } of found) {
       const b = det.detection.box;
       const x = w - (offX + (b.x + b.width) * scale);
       const y = offY + b.y * scale;
       const bw = b.width * scale;
       const bh = b.height * scale;
+      // 화면 밖으로 나간 부분은 잘라 그린다 (기기·브라우저마다 좌표가 달라도 화면을 덮지 않게)
+      const x0 = Math.max(0, Math.min(w, x));
+      const y0 = Math.max(0, Math.min(hgt, y));
+      const x1 = Math.max(0, Math.min(w, x + bw));
+      const y1 = Math.max(0, Math.min(hgt, y + bh));
+      if (x1 - x0 < 4 || y1 - y0 < 4) continue;
       const ok = Boolean(m);
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = ok ? (state ? '#0ABBEE' : '#02C245') : '#FFDC1A';
-      ctx.fillStyle = ok ? (state ? 'rgba(10,187,238,.14)' : 'rgba(2,194,69,.16)') : 'rgba(255,220,26,.14)';
-      ctx.fillRect(x, y, bw, bh);
-      ctx.strokeRect(x, y, bw, bh);
+      const color = ok ? (state ? '#0ABBEE' : '#02C245') : '#FFDC1A';
+      // 채우기는 거의 보이지 않게(또는 생략) — 테두리 중심으로 깔끔하게
+      if (!state) {
+        ctx.fillStyle = ok ? 'rgba(2,194,69,.06)' : 'rgba(255,220,26,.06)';
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      }
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = color;
+      ctx.strokeRect(x0 + 1.25, y0 + 1.25, Math.max(1, x1 - x0 - 2.5), Math.max(1, y1 - y0 - 2.5));
       const label = ok ? `${m.person.name} ${state || ` ${Math.round(m.confidence * 100)}%`}`.replace('  ', ' ') : '미등록 얼굴';
-      ctx.font = '700 14px system-ui, sans-serif';
-      const tw = ctx.measureText(label).width + 14;
-      const ly = Math.max(0, y - 24);
-      ctx.fillStyle = ok ? (state ? '#0ABBEE' : '#02C245') : '#FFDC1A';
-      ctx.fillRect(x, ly, tw, 22);
+      const tw = Math.min(w - 2, ctx.measureText(label).width + 12);
+      const lx = Math.max(0, Math.min(w - tw, x0));
+      const ly = y0 >= 22 ? y0 - 22 : Math.min(hgt - 20, y1 + 2);
+      ctx.fillStyle = color;
+      ctx.fillRect(lx, ly, tw, 20);
       ctx.fillStyle = '#111';
-      ctx.fillText(label, x + 7, ly + 16);
+      ctx.fillText(label, lx + 6, ly + 10.5);
     }
   }
 
@@ -689,6 +745,8 @@ export async function mount(root) {
       const student = students.find((s) => s.id === m.person.id);
       if (!student) continue;
       seen.add(student.id);
+      // 방금 지운 기록은 얼굴이 화면에서 한 번 벗어난 뒤에 다시 기록한다
+      if (cleared.has(student.id)) continue;
       streak.set(student.id, (streak.get(student.id) || 0) + 1);
       const existing = recMap.get(student.id);
       if (existing) {
@@ -718,6 +776,8 @@ export async function mount(root) {
       }
     }
     for (const id of Array.from(streak.keys())) if (!seen.has(id)) streak.delete(id);
+    // 화면에서 벗어났으면 '지운 기록' 표시도 풀린다 → 다시 비추면 바로 인식
+    for (const id of Array.from(cleared)) if (!seen.has(id)) cleared.delete(id);
   }
 
   // ---------------- 시작 ----------------

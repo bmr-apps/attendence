@@ -115,7 +115,24 @@ export async function mount(root) {
     openPhotoModal({
       photo, name: student?.name || '', status: rec.status, date: rec.attend_date,
       checkedAt: rec.checked_at, method: rec.method, confidence: rec.confidence,
+      onDelete: () => deleteRecord(rec, student),
     });
+  }
+
+  /** 출석부에서 기록 지우기 — 목록·통계를 바로 다시 그린다 */
+  async function deleteRecord(rec, student) {
+    try {
+      await db.removeRecord(rec.id);
+      records = records.filter((r) => r.id !== rec.id);
+      photoMap.delete(rec.id);
+      render();
+      toast(`${student?.name || ''} ${shortDate(rec.attend_date)} 기록을 지웠습니다.`.trim(), 'warn');
+      return true;
+    } catch (e) {
+      toast(errText(e), 'err');
+      load();
+      return false;
+    }
   }
 
   /** 목록에 붙는 작은 사진 버튼 */
@@ -250,10 +267,16 @@ export async function mount(root) {
                 const st = nameOf.get(r.student_id);
                 return h('span', { class: 'day-chip' },
                   h('span', { text: `${st?.name || '?'}${r.method === 'face' ? ' ⚡' : ''}` }),
-                  photoThumb(r, st));
+                  photoThumb(r, st),
+                  h('button', {
+                    class: 'day-del', type: 'button',
+                    title: `${st?.name || ''} ${shortDate(r.attend_date)} 기록 지우기`,
+                    'aria-label': `${st?.name || ''} ${shortDate(r.attend_date)} 출석 기록 지우기`,
+                    onclick: (e) => { e.preventDefault(); e.stopPropagation(); deleteRecord(r, st); },
+                  }, '✕'));
               }))))));
       }),
-      h('p', { class: 'tiny muted', text: '⚡ = 얼굴 인식 기록 · 📷 를 누르면 출석 인정 순간 사진을 봅니다.' }),
+      h('p', { class: 'tiny muted', text: '⚡ = 얼굴 인식 기록 · 📷 를 누르면 출석 인정 순간 사진을 봅니다. ✕ 를 누르면 그 기록을 지웁니다(지우면 되돌릴 수 없습니다).' }),
     );
   }
 
